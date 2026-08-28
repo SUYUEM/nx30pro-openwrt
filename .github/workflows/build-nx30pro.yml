@@ -14,6 +14,10 @@ on:
       - 'configs/**'
       - '.github/workflows/**'
 
+permissions:
+  contents: write
+  actions: write
+
 env:
   REPO_URL: https://github.com/hanwckf/immortalwrt-mt798x.git
   REPO_BRANCH: openwrt-21.02
@@ -21,7 +25,7 @@ env:
   CONFIG_FILE: configs/mt7981-nx30pro.config
   DIY_P1_SH: scripts/diy-part1.sh
   DIY_P2_SH: scripts/diy-part2.sh
-  UPLOAD_BIN_DIR: true
+  UPLOAD_BIN_DIR: false
   UPLOAD_FIRMWARE: true
   UPLOAD_RELEASE: true
   TZ: Asia/Shanghai
@@ -96,29 +100,19 @@ jobs:
       run: |
         cd openwrt
         echo -e "$(nproc) thread compile"
-        make -j$(nproc) || make -j1 || make -j1 V=s
+        make -j$(nproc) || make -j1 V=s
         echo "status=success" >> $GITHUB_OUTPUT
-        grep 'CONFIG_TARGET_' .config > target.config
-        SOURCE_SUBTARGET=$(cat target.config | grep 'CONFIG_TARGET_mediatek_mt7981=y' | cut -d '=' -f 1)
-        if [ -n "$SOURCE_SUBTARGET" ]; then echo "TARGET_SUBTARGET=mt7981" >> $GITHUB_ENV; fi
         echo "FILE_DATE=_$(date +"%Y%m%d%H%M")" >> $GITHUB_ENV
 
     - name: Check space usage
       if: (!cancelled())
       run: df -hT
 
-    - name: Upload bin directory
-      uses: actions/upload-artifact@v4
-      if: steps.compile.outputs.status == 'success' && env.UPLOAD_BIN_DIR == 'true'
-      with:
-        name: OpenWrt_bin${{ env.FILE_DATE }}
-        path: openwrt/bin
-
     - name: Organize files
       id: organize
-      if: env.UPLOAD_FIRMWARE == 'true' && !cancelled()
+      if: steps.compile.outputs.status == 'success' && !cancelled()
       run: |
-        cd openwrt/bin/targets/*/*
+        cd openwrt/bin/targets/mediatek/mt7981
         rm -rf packages
         echo "FIRMWARE=$PWD" >> $GITHUB_ENV
         echo "status=success" >> $GITHUB_OUTPUT
@@ -128,20 +122,20 @@ jobs:
       if: steps.organize.outputs.status == 'success' && !cancelled()
       with:
         name: OpenWrt_firmware_NX30Pro${{ env.FILE_DATE }}
-        path: ${{ env.FIRMWARE }}
+        path: ${{ env.FIRMWARE }}/*
 
     - name: Generate release tag
       id: tag
-      if: env.UPLOAD_RELEASE == 'true' && !cancelled()
+      if: steps.organize.outputs.status == 'success' && env.UPLOAD_RELEASE == 'true' && !cancelled()
       run: |
         echo "release_tag=NX30Pro-ImmortalWrt-$(date +"%Y.%m.%d-%H%M")" >> $GITHUB_OUTPUT
         touch release.txt
         echo "### H3C Magic NX30 Pro ImmortalWrt 固件发布" >> release.txt
         echo "- 源码仓库: [hanwckf/immortalwrt-mt798x]($REPO_URL)" >> release.txt
         echo "- 分支: $REPO_BRANCH" >> release.txt
-        echo "- 默认登录地址: `192.168.1.1`" >> release.txt
-        echo "- 默认用户名: `root`" >> release.txt
-        echo "- 默认密码: `none` (无密码)" >> release.txt
+        echo "- 默认登录地址: 192.168.1.1" >> release.txt
+        echo "- 默认用户名: root" >> release.txt
+        echo "- 默认密码: none (无密码)" >> release.txt
         echo "status=success" >> $GITHUB_OUTPUT
 
     - name: Upload firmware to release
