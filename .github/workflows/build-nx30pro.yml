@@ -1,12 +1,20 @@
-name: Build H3C NX30 Pro ImmortalWrt Firmware
+name: Build H3C NX30 Pro OpenWrt Firmware
 
 on:
   workflow_dispatch:
     inputs:
-      ssh:
-        description: 'SSH connection to Actions'
-        required: false
-        default: 'false'
+      repo_url:
+        description: 'OpenWrt 源码仓库地址'
+        required: true
+        default: 'https://github.com/openwrt/openwrt.git'
+      repo_branch:
+        description: 'OpenWrt 分支或标签 (如 master, openwrt-24.10)'
+        required: true
+        default: 'master'
+      config_file:
+        description: '配置文件路径'
+        required: true
+        default: 'configs/openwrt-official-nx30pro.config'
   push:
     branches:
       - main
@@ -19,13 +27,12 @@ permissions:
   actions: write
 
 env:
-  REPO_URL: https://github.com/hanwckf/immortalwrt-mt798x.git
-  REPO_BRANCH: openwrt-21.02
+  REPO_URL: ${{ github.event.inputs.repo_url || 'https://github.com/openwrt/openwrt.git' }}
+  REPO_BRANCH: ${{ github.event.inputs.repo_branch || 'master' }}
+  CONFIG_FILE: ${{ github.event.inputs.config_file || 'configs/openwrt-official-nx30pro.config' }}
   FEEDS_CONF: feeds.conf.default
-  CONFIG_FILE: configs/mt7981-nx30pro.config
   DIY_P1_SH: scripts/diy-part1.sh
   DIY_P2_SH: scripts/diy-part2.sh
-  UPLOAD_BIN_DIR: false
   UPLOAD_FIRMWARE: true
   UPLOAD_RELEASE: true
   TZ: Asia/Shanghai
@@ -112,7 +119,7 @@ jobs:
       id: organize
       if: steps.compile.outputs.status == 'success' && !cancelled()
       run: |
-        cd openwrt/bin/targets/mediatek/mt7981
+        cd openwrt/bin/targets/*/*
         rm -rf packages
         echo "FIRMWARE=$PWD" >> $GITHUB_ENV
         echo "status=success" >> $GITHUB_OUTPUT
@@ -128,11 +135,13 @@ jobs:
       id: tag
       if: steps.organize.outputs.status == 'success' && env.UPLOAD_RELEASE == 'true' && !cancelled()
       run: |
-        echo "release_tag=NX30Pro-ImmortalWrt-$(date +"%Y.%m.%d-%H%M")" >> $GITHUB_OUTPUT
+        echo "release_tag=NX30Pro-OpenWrt-$(date +"%Y.%m.%d-%H%M")" >> $GITHUB_OUTPUT
         touch release.txt
-        echo "### H3C Magic NX30 Pro ImmortalWrt 固件发布" >> release.txt
-        echo "- 源码仓库: [hanwckf/immortalwrt-mt798x]($REPO_URL)" >> release.txt
+        echo "### H3C Magic NX30 Pro 最新 OpenWrt 官方固件" >> release.txt
+        echo "- 源码仓库: [openwrt/openwrt]($REPO_URL)" >> release.txt
         echo "- 分支: $REPO_BRANCH" >> release.txt
+        echo "- 架构: MediaTek Filogic 820 (MT7981B)" >> release.txt
+        echo "- 内核: Linux 6.6+ 原生驱动与硬件加速" >> release.txt
         echo "- 默认登录地址: 192.168.1.1" >> release.txt
         echo "- 默认用户名: root" >> release.txt
         echo "- 默认密码: none (无密码)" >> release.txt
