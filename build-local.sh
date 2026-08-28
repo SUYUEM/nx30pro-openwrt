@@ -2,14 +2,14 @@
 set -e
 
 # ==========================================================
-# H3C Magic NX30 Pro 官方 OpenWrt 最新版本本地一键编译脚本
-# 推荐系统: Ubuntu 22.04 LTS (x86_64) 或 WSL2 / Docker
+# H3C Magic NX30 Pro 满血性能 (原厂驱动+双PPE+硬件QoS) 本地一键编译脚本
+# 推荐系统: Ubuntu 20.04 / 22.04 LTS (x86_64) 或 WSL2 / Docker
 # ==========================================================
 
-REPO_URL="https://github.com/openwrt/openwrt.git"
-REPO_BRANCH="master"
+REPO_URL="https://github.com/hanwckf/immortalwrt-mt798x.git"
+REPO_BRANCH="openwrt-21.02"
 WORK_DIR="$(pwd)/openwrt-build"
-CONFIG_FILE="$(pwd)/configs/openwrt-official-nx30pro.config"
+CONFIG_FILE="$(pwd)/configs/mt7981-nx30pro.config"
 
 echo "=== 1. 检查并安装编译依赖环境 ==="
 if [ "$(id -u)" -eq 0 ]; then
@@ -27,7 +27,7 @@ sudo apt install -y ack antlr3 asciidoc autoconf automake autopoint binutils bis
   python3-pip python3-ply python3-docutils qemu-utils re2c rsync scons squashfs-tools subversion swig \
   texinfo uglifyjs upx-ucl unzip vim wget xmlto xxd zlib1g-dev
 
-echo "=== 2. 克隆 OpenWrt 官方最新源码 ==="
+echo "=== 2. 克隆 hanwckf/immortalwrt-mt798x 满血源码 ==="
 if [ ! -d "$WORK_DIR" ]; then
     git clone --depth 1 -b "$REPO_BRANCH" "$REPO_URL" "$WORK_DIR"
 fi
@@ -37,7 +37,7 @@ echo "=== 3. 更新并安装 Feeds ==="
 ./scripts/feeds update -a
 ./scripts/feeds install -a
 
-echo "=== 4. 应用 NX30 Pro 配置文件 ==="
+echo "=== 4. 应用 NX30 Pro 专属配置 ==="
 if [ -f "$CONFIG_FILE" ]; then
     cp -f "$CONFIG_FILE" .config
 fi
@@ -59,4 +59,4 @@ fi
 
 echo "=== 7. 编译完成！ ==="
 echo "固件输出目录:"
-ls -lh bin/targets/mediatek/filogic/*.bin 2>/dev/null || ls -lh bin/targets/*/*/*.bin
+ls -lh bin/targets/*/*/*.bin
