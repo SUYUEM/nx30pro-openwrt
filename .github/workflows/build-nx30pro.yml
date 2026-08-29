@@ -3,18 +3,10 @@ name: Build H3C NX30 Pro ImmortalWrt Firmware
 on:
   workflow_dispatch:
     inputs:
-      repo_url:
-        description: '源码仓库地址'
-        required: true
-        default: 'https://github.com/hanwckf/immortalwrt-mt798x.git'
-      repo_branch:
-        description: '源码分支 (推荐 openwrt-21.02)'
-        required: true
-        default: 'openwrt-21.02'
-      config_file:
-        description: '配置文件路径'
-        required: true
-        default: 'configs/mt7981-nx30pro.config'
+      ssh:
+        description: 'SSH connection to Actions'
+        required: false
+        default: 'false'
   push:
     branches:
       - main
@@ -27,12 +19,8 @@ permissions:
   actions: write
 
 env:
-  REPO_URL: ${{ github.event.inputs.repo_url || 'https://github.com/hanwckf/immortalwrt-mt798x.git' }}
-  REPO_BRANCH: ${{ github.event.inputs.repo_branch || 'openwrt-21.02' }}
-  CONFIG_FILE: ${{ github.event.inputs.config_file || 'configs/mt7981-nx30pro.config' }}
-  FEEDS_CONF: feeds.conf.default
-  DIY_P1_SH: scripts/diy-part1.sh
-  DIY_P2_SH: scripts/diy-part2.sh
+  REPO_URL: https://github.com/hanwckf/immortalwrt-mt798x.git
+  REPO_BRANCH: openwrt-21.02
   UPLOAD_FIRMWARE: true
   UPLOAD_RELEASE: true
   TZ: Asia/Shanghai
@@ -45,12 +33,17 @@ jobs:
     - name: Checkout
       uses: actions/checkout@v4
 
-    - name: Initialization environment
+    - name: Free disk space
+      run: |
+        sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache /usr/local/share/boost /etc/apt/sources.list.d/*
+        sudo docker image prune --all --force
+        sudo apt-get clean
+        df -h
+
+    - name: Initialize build environment
       env:
         DEBIAN_FRONTEND: noninteractive
       run: |
-        sudo rm -rf /etc/apt/sources.list.d/* /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-        sudo docker image prune --all --force
         sudo -E apt-get -qq update
         sudo -E apt-get -qq install -y ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
           bzip2 ccache clang clangd cmake cpio curl device-tree-compiler ecj fastjar flex gawk gettext gcc-multilib \
@@ -59,8 +52,6 @@ jobs:
           libssl-dev libtool lld lldb lrzsz mkisofs msmtp nano ninja-build p7zip p7zip-full patch pkgconf python3 \
           python3-pip python3-ply python3-docutils qemu-utils re2c rsync scons squashfs-tools subversion swig \
           texinfo uglifyjs upx-ucl unzip vim wget xmlto xxd zlib1g-dev
-        sudo -E apt-get -qq autoremove --purge
-        sudo -E apt-get -qq clean
         sudo timedatectl set-timezone "$TZ"
         sudo mkdir -p /workdir
         sudo chown $USER:$USER /workdir
@@ -72,37 +63,54 @@ jobs:
         git clone --depth 1 $REPO_URL -b $REPO_BRANCH openwrt
         ln -sf /workdir/openwrt $GITHUB_WORKSPACE/openwrt
 
-    - name: Load custom feeds
+    - name: Update and install feeds
       run: |
-        [ -e $FEEDS_CONF ] && cp $FEEDS_CONF openwrt/feeds.conf.default
-        chmod +x $DIY_P1_SH
         cd openwrt
-        $GITHUB_WORKSPACE/$DIY_P1_SH
+        ./scripts/feeds update -a
+        ./scripts/feeds install -a
 
-    - name: Update feeds
-      run: cd openwrt && ./scripts/feeds update -a
-
-    - name: Install feeds
-      run: cd openwrt && ./scripts/feeds install -a
-
-    - name: Load custom configuration
+    - name: Load configuration
       run: |
-        [ -e files ] && mv files openwrt/files
-        [ -e $CONFIG_FILE ] && cp $CONFIG_FILE openwrt/.config
-        chmod +x $DIY_P2_SH
         cd openwrt
-        $GITHUB_WORKSPACE/$DIY_P2_SH
+        # 1. 采用 hanwckf 官方验证通过的 MT7981 满血基础配置
+        cp -f defconfig/mt7981-ax3000.config .config
+        
+        # 2. 追加中文语言包与常用插件
+        cat >> .config <<EOF
+        CONFIG_PACKAGE_luci-i18n-base-zh-cn=y
+        CONFIG_PACKAGE_luci-i18n-firewall-zh-cn=y
+        CONFIG_PACKAGE_luci-i18n-opkg-zh-cn=y
+        CONFIG_PACKAGE_luci-app-upnp=y
+        CONFIG_PACKAGE_luci-i18n-upnp-zh-cn=y
+        CONFIG_PACKAGE_luci-app-autoreboot=y
+        CONFIG_PACKAGE_luci-i18n-autoreboot-zh-cn=y
+        CONFIG_PACKAGE_luci-app-ttyd=y
+        CONFIG_PACKAGE_luci-i18n-ttyd-zh-cn=y
+        CONFIG_PACKAGE_curl=y
+        CONFIG_PACKAGE_wget-ssl=y
+        CONFIG_PACKAGE_htop=y
+        CONFIG_PACKAGE_nano=y
+        CONFIG_PACKAGE_iperf3=y
+        CONFIG_PACKAGE_zram-swap=y
+        EOF
+        
+        # 3. 设置默认主机名与时区
+        sed -i 's/ImmortalWrt/NX30-Pro/g' package/base-files/files/bin/config_generate 2>/dev/null || true
+        sed -i "s/'UTC'/'CST-8'/g" package/base-files/files/bin/config_generate 2>/dev/null || true
+        sed -i "s/timezone='0'/timezone='CST-8'/g" package/base-files/files/bin/config_generate 2>/dev/null || true
+        sed -i "s/zonename='UTC'/zonename='Asia\/Shanghai'/g" package/base-files/files/bin/config_generate 2>/dev/null || true
+        
+        make defconfig
 
-    - name: Download package
+    - name: Download package dependencies
       id: package
       run: |
         cd openwrt
-        make defconfig
         make download -j8
         find dl -size -1024c -exec ls -l {} \;
         find dl -size -1024c -exec rm -f {} \;
 
-    - name: Compile the firmware
+    - name: Compile firmware
       id: compile
       run: |
         cd openwrt
@@ -111,24 +119,22 @@ jobs:
         echo "status=success" >> $GITHUB_OUTPUT
         echo "FILE_DATE=_$(date +"%Y%m%d%H%M")" >> $GITHUB_ENV
 
-    - name: Check space usage
-      if: (!cancelled())
-      run: df -hT
-
     - name: Organize files
       id: organize
       if: steps.compile.outputs.status == 'success' && !cancelled()
       run: |
-        cd openwrt/bin/targets/*/*
-        rm -rf packages
-        echo "FIRMWARE=$PWD" >> $GITHUB_ENV
+        mkdir -p $GITHUB_WORKSPACE/firmware_output
+        find openwrt/bin/targets/ -type f -name "*h3c_nx30pro*" -exec cp -f {} $GITHUB_WORKSPACE/firmware_output/ \;
+        find openwrt/bin/targets/ -type f -name "*.buildinfo" -exec cp -f {} $GITHUB_WORKSPACE/firmware_output/ \;
+        echo "FIRMWARE=$GITHUB_WORKSPACE/firmware_output" >> $GITHUB_ENV
         echo "status=success" >> $GITHUB_OUTPUT
+        ls -lh $GITHUB_WORKSPACE/firmware_output/
 
-    - name: Upload firmware directory
+    - name: Upload firmware to artifact
       uses: actions/upload-artifact@v4
       if: steps.organize.outputs.status == 'success' && !cancelled()
       with:
-        name: OpenWrt_firmware_NX30Pro${{ env.FILE_DATE }}
+        name: NX30Pro_ImmortalWrt_Firmware${{ env.FILE_DATE }}
         path: ${{ env.FIRMWARE }}/*
 
     - name: Generate release tag
@@ -137,15 +143,15 @@ jobs:
       run: |
         echo "release_tag=NX30Pro-ImmortalWrt-$(date +"%Y.%m.%d-%H%M")" >> $GITHUB_OUTPUT
         touch release.txt
-        echo "### H3C Magic NX30 Pro ImmortalWrt 满血固件发布" >> release.txt
-        echo "- 源码仓库: [hanwckf/immortalwrt-mt798x]($REPO_URL)" >> release.txt
+        echo "### H3C Magic NX30 Pro 满血原厂闭源驱动固件" >> release.txt
+        echo "- 源码: [hanwckf/immortalwrt-mt798x]($REPO_URL)" >> release.txt
         echo "- 分支: $REPO_BRANCH" >> release.txt
         echo "- 无线驱动: 联发科原厂 MTWiFi 闭源驱动 (7.6.6.1) + mtwifi-cfg" >> release.txt
         echo "- 硬件加速: 双 PPE HWNAT 硬件 NAT 芯片级线速转发" >> release.txt
         echo "- 硬件流控: 联发科硬件 QoS (luci-app-eqos-mtk)" >> release.txt
-        echo "- 默认登录后台: 192.168.1.1" >> release.txt
-        echo "- 默认用户名: root" >> release.txt
-        echo "- 默认密码: none (无密码)" >> release.txt
+        echo "- 后台地址: 192.168.1.1" >> release.txt
+        echo "- 登录用户名: root" >> release.txt
+        echo "- 登录密码: 无密码" >> release.txt
         echo "status=success" >> $GITHUB_OUTPUT
 
     - name: Upload firmware to release
