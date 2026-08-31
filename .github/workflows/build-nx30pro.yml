@@ -13,6 +13,7 @@ on:
     paths:
       - 'configs/**'
       - '.github/workflows/**'
+      - 'scripts/**'
 
 permissions:
   contents: write
@@ -69,14 +70,19 @@ jobs:
         ./scripts/feeds update -a
         ./scripts/feeds install -a
 
-    - name: Load configuration
+    - name: Load custom theme and configuration
       run: |
         cd openwrt
-        # 1. 采用 hanwckf 官方验证通过的 MT7981 满血基础配置
+        # 1. 克隆 Apple 灵感磨砂玻璃形态主题 (luci-theme-glass)
+        rm -rf package/luci-theme-glass
+        git clone --depth=1 https://github.com/rchen14b/luci-theme-glass.git package/luci-theme-glass
+        
+        # 2. 采用 hanwckf 官方验证通过的 MT7981 满血基础配置
         cp -f defconfig/mt7981-ax3000.config .config
         
-        # 2. 追加中文语言包与常用插件
+        # 3. 追加 Glass 磨砂玻璃主题、中文语言包与常用插件
         cat >> .config <<EOF
+        CONFIG_PACKAGE_luci-theme-glass=y
         CONFIG_PACKAGE_luci-i18n-base-zh-cn=y
         CONFIG_PACKAGE_luci-i18n-firewall-zh-cn=y
         CONFIG_PACKAGE_luci-i18n-opkg-zh-cn=y
@@ -94,7 +100,7 @@ jobs:
         CONFIG_PACKAGE_zram-swap=y
         EOF
         
-        # 3. 设置默认主机名与时区
+        # 4. 设置默认主机名与时区
         sed -i 's/ImmortalWrt/NX30-Pro/g' package/base-files/files/bin/config_generate 2>/dev/null || true
         sed -i "s/'UTC'/'CST-8'/g" package/base-files/files/bin/config_generate 2>/dev/null || true
         sed -i "s/timezone='0'/timezone='CST-8'/g" package/base-files/files/bin/config_generate 2>/dev/null || true
@@ -134,18 +140,18 @@ jobs:
       uses: actions/upload-artifact@v4
       if: steps.organize.outputs.status == 'success' && !cancelled()
       with:
-        name: NX30Pro_ImmortalWrt_Firmware${{ env.FILE_DATE }}
+        name: NX30Pro_ImmortalWrt_Glass_Firmware${{ env.FILE_DATE }}
         path: ${{ env.FIRMWARE }}/*
 
     - name: Generate release tag
       id: tag
       if: steps.organize.outputs.status == 'success' && env.UPLOAD_RELEASE == 'true' && !cancelled()
       run: |
-        echo "release_tag=NX30Pro-ImmortalWrt-$(date +"%Y.%m.%d-%H%M")" >> $GITHUB_OUTPUT
+        echo "release_tag=NX30Pro-ImmortalWrt-Glass-$(date +"%Y.%m.%d-%H%M")" >> $GITHUB_OUTPUT
         touch release.txt
-        echo "### H3C Magic NX30 Pro 满血原厂闭源驱动固件" >> release.txt
+        echo "### H3C Magic NX30 Pro 满血版 (带 Glass 磨砂玻璃主题) 固件" >> release.txt
         echo "- 源码: [hanwckf/immortalwrt-mt798x]($REPO_URL)" >> release.txt
-        echo "- 分支: $REPO_BRANCH" >> release.txt
+        echo "- 主题: [rchen14b/luci-theme-glass](https://github.com/rchen14b/luci-theme-glass) (Apple visionOS 玻璃拟态/背景模糊/明暗切换)" >> release.txt
         echo "- 无线驱动: 联发科原厂 MTWiFi 闭源驱动 (7.6.6.1) + mtwifi-cfg" >> release.txt
         echo "- 硬件加速: 双 PPE HWNAT 硬件 NAT 芯片级线速转发" >> release.txt
         echo "- 硬件流控: 联发科硬件 QoS (luci-app-eqos-mtk)" >> release.txt

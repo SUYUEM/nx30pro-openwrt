@@ -2,7 +2,7 @@
 set -e
 
 # ==========================================================
-# H3C Magic NX30 Pro 满血性能 (原厂驱动+双PPE+硬件QoS) 本地一键编译脚本
+# H3C Magic NX30 Pro 满血性能 + Glass 磨砂玻璃主题 本地一键编译脚本
 # 推荐系统: Ubuntu 20.04 / 22.04 LTS (x86_64) 或 WSL2 / Docker
 # ==========================================================
 
@@ -27,7 +27,7 @@ sudo apt install -y ack antlr3 asciidoc autoconf automake autopoint binutils bis
   python3-pip python3-ply python3-docutils qemu-utils re2c rsync scons squashfs-tools subversion swig \
   texinfo uglifyjs upx-ucl unzip vim wget xmlto xxd zlib1g-dev
 
-echo "=== 2. 克隆 hanwckf/immortalwrt-mt798x 满血源码 ==="
+echo "=== 2. 克隆 hanwckf/immortalwrt-mt798x 源码 ==="
 if [ ! -d "$WORK_DIR" ]; then
     git clone --depth 1 -b "$REPO_BRANCH" "$REPO_URL" "$WORK_DIR"
 fi
@@ -37,19 +37,23 @@ echo "=== 3. 更新并安装 Feeds ==="
 ./scripts/feeds update -a
 ./scripts/feeds install -a
 
-echo "=== 4. 应用 NX30 Pro 专属配置 ==="
+echo "=== 4. 添加 luci-theme-glass 磨砂玻璃主题 ==="
+rm -rf package/luci-theme-glass
+git clone --depth=1 https://github.com/rchen14b/luci-theme-glass.git package/luci-theme-glass
+
+echo "=== 5. 应用 NX30 Pro 专属配置 ==="
 if [ -f "$CONFIG_FILE" ]; then
     cp -f "$CONFIG_FILE" .config
 fi
 
 make defconfig
 
-echo "=== 5. 预下载所有软件包缓存 ==="
+echo "=== 6. 预下载所有软件包缓存 ==="
 make download -j8
 find dl -size -1024c -exec ls -l {} \;
 find dl -size -1024c -exec rm -f {} \;
 
-echo "=== 6. 开始多线程编译 ==="
+echo "=== 7. 开始多线程编译 ==="
 CPU_CORES=$(nproc)
 echo "正在使用 $CPU_CORES 个线程进行编译..."
 if ! make -j"$CPU_CORES"; then
@@ -57,6 +61,6 @@ if ! make -j"$CPU_CORES"; then
     make -j1 V=s
 fi
 
-echo "=== 7. 编译完成！ ==="
+echo "=== 8. 编译完成！ ==="
 echo "固件输出目录:"
 ls -lh bin/targets/*/*/*.bin
