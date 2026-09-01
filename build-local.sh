@@ -2,7 +2,7 @@
 set -e
 
 # ==========================================================
-# H3C Magic NX30 Pro 满血性能 + Glass 磨砂玻璃主题 本地一键编译脚本
+# H3C Magic NX30 Pro 满血性能 + 官方纯净原生主题 本地一键编译脚本
 # 推荐系统: Ubuntu 20.04 / 22.04 LTS (x86_64) 或 WSL2 / Docker
 # ==========================================================
 
@@ -37,23 +37,19 @@ echo "=== 3. 更新并安装 Feeds ==="
 ./scripts/feeds update -a
 ./scripts/feeds install -a
 
-echo "=== 4. 添加 luci-theme-glass 磨砂玻璃主题 ==="
-rm -rf package/luci-theme-glass
-git clone --depth=1 https://github.com/rchen14b/luci-theme-glass.git package/luci-theme-glass
-
-echo "=== 5. 应用 NX30 Pro 专属配置 ==="
+echo "=== 4. 应用 NX30 Pro 纯净配置 ==="
 if [ -f "$CONFIG_FILE" ]; then
     cp -f "$CONFIG_FILE" .config
 fi
 
 make defconfig
 
-echo "=== 6. 预下载所有软件包缓存 ==="
+echo "=== 5. 预下载所有软件包缓存 ==="
 make download -j8
 find dl -size -1024c -exec ls -l {} \;
 find dl -size -1024c -exec rm -f {} \;
 
-echo "=== 7. 开始多线程编译 ==="
+echo "=== 6. 开始多线程编译 ==="
 CPU_CORES=$(nproc)
 echo "正在使用 $CPU_CORES 个线程进行编译..."
 if ! make -j"$CPU_CORES"; then
@@ -61,6 +57,6 @@ if ! make -j"$CPU_CORES"; then
     make -j1 V=s
 fi
 
-echo "=== 8. 编译完成！ ==="
+echo "=== 7. 编译完成！ ==="
 echo "固件输出目录:"
 ls -lh bin/targets/*/*/*.bin
