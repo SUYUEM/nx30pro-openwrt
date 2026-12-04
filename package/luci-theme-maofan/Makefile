@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-theme-maofan
 PKG_VERSION:=1.0.0
-PKG_RELEASE:=2
+PKG_RELEASE:=3
 PKG_LICENSE:=Apache-2.0
 PKG_LICENSE_FILES:=LICENSE
 PKGARCH:=all
@@ -13,7 +13,7 @@ define Package/luci-theme-maofan
   SECTION:=luci
   CATEGORY:=LuCI
   SUBMENU:=4. Themes
-  TITLE:=MaoFan theme for Lua LuCI
+  TITLE:=NX theme for Lua LuCI
   URL:=https://github.com/SUYUEM/luci-theme-maofan
   DEPENDS:=+luci-base +luci-theme-bootstrap
 endef
@@ -42,7 +42,7 @@ define Package/luci-theme-maofan/postrm
 [ -n "$$IPKG_INSTROOT" ] && exit 0
 [ "$$1" = upgrade ] && exit 0
 
-uci -q delete luci.themes.Maofan
+uci -q delete luci.themes.NX
 if [ "$$(uci -q get luci.main.mediaurlbase)" = /luci-static/maofan ]; then
 	uci -q set luci.main.mediaurlbase=/luci-static/bootstrap
 fi

@@ -142,8 +142,8 @@ jobs:
         echo "### H3C Magic NX30 Pro ImmortalWrt 固件" >> release.txt
         echo "- 上游: [hanwckf/immortalwrt-mt798x]($UPSTREAM_URL/tree/$UPSTREAM_BRANCH)" >> release.txt
         echo "- 构建提交: [$GITHUB_SHA]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA)" >> release.txt
-        echo "- 主题: 沿用默认主题，可在 LuCI 设置中切换到 MaoFan" >> release.txt
-        echo "- 仪表盘: MaoFan 家庭网络状态与流量采集" >> release.txt
+        echo "- 主题: 沿用默认主题，可在 LuCI 设置中切换到 NX" >> release.txt
+        echo "- NX 仪表盘: 家庭网络状态、设备流量与实时连接明细" >> release.txt
         echo "- 无线驱动: 上游 MediaTek MTWiFi 驱动与 mtwifi-cfg" >> release.txt
         echo "- 硬件加速: MediaTek 双 PPE 硬件 NAT" >> release.txt
         echo "- 硬件流控: 联发科硬件 QoS (luci-app-eqos-mtk)" >> release.txt

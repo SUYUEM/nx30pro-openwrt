@@ -1,6 +1,6 @@
 @import url("bootstrap.css");
 
-/* Maofan OpenWrt Theme Shell v1.0.0 */
+/* NX LuCI theme */
 :root {
 	--mf-bg: #f4f6f9;
 	--mf-card: #ffffff;
@@ -158,16 +158,11 @@ header .brand:hover {
 	opacity: 0.92;
 }
 
-.mf-brand-cat {
+.mf-brand-mascot {
 	display: block;
-	width: 16px;
-	height: 17px;
+	width: 22px;
+	height: 22px;
 	object-fit: contain;
-}
-
-html[data-darkmode="true"] .mf-brand-cat {
-	filter: brightness(0) invert(1);
-	opacity: 0.9;
 }
 
 /* Sidebar Navigation */
@@ -509,9 +504,9 @@ body > footer a:hover {
 		height: 34px;
 		opacity: 1;
 	}
-	html[data-sidebar="collapsed"] .mf-brand-cat {
-		width: 20px;
-		height: 21px;
+	html[data-sidebar="collapsed"] .mf-brand-mascot {
+		width: 27px;
+		height: 27px;
 	}
 	html[data-sidebar="collapsed"] header #topmenu a,
 	html[data-sidebar="collapsed"] header #topmenu a:hover {
@@ -553,7 +548,7 @@ body > footer a:hover {
 }
 
 /* ============================================================================
- * Maofan Unified Design System for Native LuCI Subpages (v0.7.0)
+ * NX styles for native LuCI subpages
  * ============================================================================ */
 #maincontent {
 	font-variant-numeric: tabular-nums;
@@ -1348,9 +1343,9 @@ html[data-darkmode="true"] .ifacebox .ifacebox-head[style] {
 		width: 22px;
 		height: 22px;
 	}
-	.mf-brand-cat {
-		width: 14px;
-		height: 15px;
+	.mf-brand-mascot {
+		width: 18px;
+		height: 18px;
 	}
 	header #mf-menu-toggle {
 		display: inline-flex;

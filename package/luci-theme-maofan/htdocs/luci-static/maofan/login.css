@@ -1,4 +1,4 @@
-/* Maofan OpenWrt Login Page Styles (Option A: Fullscreen Wallpaper + Centered Glass Card) v1.0.0 */
+/* NX LuCI login page */
 
 :root {
 	--mf-card-bg: rgba(255, 255, 255, 0.82);
@@ -260,16 +260,11 @@ html[data-darkmode="true"] .mf-login-body.has-photo .mf-login-scrim {
 	opacity: 0.92;
 }
 
-.mf-login-cat {
+.mf-login-mascot {
 	display: block;
-	width: 14px;
-	height: 15px;
+	width: 20px;
+	height: 20px;
 	object-fit: contain;
-}
-
-html[data-darkmode="true"] .mf-login-cat {
-	filter: brightness(0) invert(1);
-	opacity: 0.92;
 }
 
 .mf-login-model {

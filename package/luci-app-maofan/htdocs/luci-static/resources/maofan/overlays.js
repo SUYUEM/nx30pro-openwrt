@@ -391,7 +391,7 @@ function createConnectionsModal(hostRoot, api, helpers) {
 	var modal = el('div', 'mf-modal');
 	modal.setAttribute('role', 'dialog');
 	modal.setAttribute('aria-modal', 'true');
-	modal.setAttribute('aria-label', '实时连接监控');
+	modal.setAttribute('aria-label', '实时连接明细');
 
 	// Header
 	var totalPill = el('span', 'mf-pill-muted', '共 — 条');
@@ -408,7 +408,7 @@ function createConnectionsModal(hostRoot, api, helpers) {
 	var header = add(el('div', 'mf-modal-head'), [
 		add(el('div', 'mf-modal-title-wrap'), [
 			helpers.icon('link', 'mf-card-ico'),
-			el('h3', '', '实时连接监控'),
+			el('h3', '', '实时连接明细'),
 			totalPill
 		]),
 		add(el('div', 'mf-modal-actions'), [pauseBtn, refreshBtn, closeBtn])

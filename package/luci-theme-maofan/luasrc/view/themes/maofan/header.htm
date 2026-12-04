@@ -1,5 +1,5 @@
 <%#
- MaoFan theme for Lua LuCI, adapted from MaoFan and LuCI Bootstrap.
+ NX theme for Lua LuCI, adapted from MaoFan and LuCI Bootstrap.
  Copyright 2008 Steven Barth <steven@midlink.org>
  Copyright 2012 David Menting <david@nut-bolt.nl>
  Copyright 2008-2022 Jo-Philipp Wich <jow@mein.io>
@@ -11,10 +11,9 @@
 	local sys = require "luci.sys"
 	local util = require "luci.util"
 	local uci = require("luci.model.uci").cursor()
-	local version = require "luci.version"
 	local brand = uci:get("maofan", "main", "brand_title")
 	brand = type(brand) == "string" and brand:match("^%s*(.-)%s*$") or ""
-	local brand_title = brand ~= "" and brand or version.distname or "OpenWrt"
+	local brand_title = brand ~= "" and brand:lower() ~= "maofan" and brand ~= "猫点饭" and brand or "NX"
 
 	local board = util.ubus("system", "board") or {}
 	local node = disp.context.dispatched or {}
@@ -30,7 +29,7 @@
 <html lang="<%=pcdata(lang)%>" data-darkmode="false">
 	<head>
 		<meta charset="utf-8">
-		<title><%=pcdata(title)%> - LuCI</title>
+		<title><%=pcdata(title)%> · NX</title>
 		<meta name="viewport" content="width=device-width, initial-scale=1.0">
 		<script>
 			(function() {
@@ -43,8 +42,8 @@
 				} catch (e) {}
 			})();
 		</script>
-		<link rel="stylesheet" href="<%=pcdata(media)%>/cascade.css?v=1.0.0-2">
-		<link rel="icon" href="<%=pcdata(media)%>/cat-logo.svg" type="image/svg+xml">
+		<link rel="stylesheet" href="<%=pcdata(media)%>/cascade.css?v=1.0.0-nx">
+		<link rel="icon" href="<%=pcdata(media)%>/nx-dragon.png" type="image/png" sizes="64x64">
 		<% if node.css then %>
 		<link rel="stylesheet" href="<%=pcdata(resource)%>/<%=pcdata(node.css)%>">
 		<% end %>
@@ -57,11 +56,11 @@
 	<body class="lang_<%=pcdata(lang)%> <%=pcdata(page)%>" data-page="<%=pcdata(table.concat(disp.context.requestpath or {}, '-'))%>">
 		<% if not blank_page then %>
 		<header>
-			<a class="brand mf-brand-wordmark" href="<%=pcdata(url('admin'))%>" title="<%=pcdata(brand_title)%> · 猫点饭主题">
+			<a class="brand mf-brand-wordmark" href="<%=pcdata(url('admin'))%>" title="NX 管理首页" aria-label="<%=pcdata(brand_title)%> · 管理首页">
 				<span class="mf-brand-wrap">
 					<span class="mf-brand-name"><%=pcdata(brand_title)%></span>
 					<span class="mf-brand-pill" aria-hidden="true">
-						<img class="mf-brand-cat" src="<%=pcdata(media)%>/cat-logo.svg" alt="">
+						<img class="mf-brand-mascot" src="<%=pcdata(media)%>/nx-dragon.png" alt="">
 					</span>
 				</span>
 			</a>

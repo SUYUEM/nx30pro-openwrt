@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-maofan
 PKG_VERSION:=1.0.0
-PKG_RELEASE:=2
+PKG_RELEASE:=3
 PKG_LICENSE:=Apache-2.0
 PKG_LICENSE_FILES:=LICENSE
 PKGARCH:=all
@@ -13,7 +13,7 @@ define Package/luci-app-maofan
   SECTION:=luci
   CATEGORY:=LuCI
   SUBMENU:=3. Applications
-  TITLE:=MaoFan home network dashboard
+  TITLE:=NX home network dashboard
   DEPENDS:=+luci-base +maofan-data
 endef
 

@@ -1132,6 +1132,7 @@ function mount(root, api) {
 		var connCard = el('section', 'mf-card mf-kpi mf-kpi-clickable');
 		connCard.setAttribute('role', 'button');
 		connCard.setAttribute('tabindex', '0');
+		connCard.setAttribute('aria-haspopup', 'dialog');
 		connCard.title = '点击查看实时连接明细';
 		var connHead = add(el('div', 'mf-kpi-head'), [
 			icon('link', 'mf-kpi-ico'),
@@ -1176,7 +1177,7 @@ function mount(root, api) {
 		natExtLink.href = 'https://mao.fan/mynat';
 		natExtLink.target = '_blank';
 		natExtLink.rel = 'noreferrer';
-		natExtLink.title = '前往 mao.fan/mynat 在线检测 NAT 类型';
+		natExtLink.title = '在线检测 NAT 类型';
 		var natFoot = add(el('div', 'mf-nat-foot'), [natNote, natExtLink]);
 		add(natCard, [natHead, natValWrap, natFoot]);
 
@@ -1957,7 +1958,8 @@ function mount(root, api) {
 			natInfo = { text: '检测中…', cls: 'info' };
 		else if (s.nat && s.time - s.nat.time > 86400)
 			natInfo = { text: '检测已过期', cls: 'muted' };
-		else if (s.nat && s.nat.type === 'unknown' && s.nat.error && s.nat.error.indexOf('maofan-stun') >= 0)
+		else if (s.nat && s.nat.type === 'unknown' && (s.nat.error_code === 'helper_unavailable' ||
+			(s.nat.error && s.nat.error.indexOf('maofan-stun') >= 0)))
 			natInfo = { text: '需在线检测', cls: 'muted' };
 		else
 			natInfo = natMap[(s.nat || {}).type] || { text: '尚未检测', cls: 'muted' };

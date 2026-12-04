@@ -1,6 +1,6 @@
 # H3C Magic NX30 Pro · ImmortalWrt 固件
 
-面向 **新华三 H3C Magic NX30 Pro**（MediaTek MT7981B / Filogic 820）的 ImmortalWrt 固件。项目基于 `hanwckf/immortalwrt-mt798x` 的 `openwrt-21.02` 分支，保留原厂 MTWiFi 驱动和联发科硬件加速，并集成适配 Lua LuCI 的 MaoFan 主题和家庭网络仪表盘。 [上游源码](https://github.com/hanwckf/immortalwrt-mt798x/tree/openwrt-21.02)
+面向 **新华三 H3C Magic NX30 Pro**（MediaTek MT7981B / Filogic 820）的 ImmortalWrt 固件。项目基于 `hanwckf/immortalwrt-mt798x` 的 `openwrt-21.02` 分支，保留原厂 MTWiFi 驱动和联发科硬件加速，并集成适配 Lua LuCI 的 NX 主题和家庭网络仪表盘。 [上游源码](https://github.com/hanwckf/immortalwrt-mt798x/tree/openwrt-21.02)
 
 上游 `openwrt-21.02` 源码已合并到仓库根目录。本地和 GitHub Actions 都编译当前检出的源码，LuCI 等软件包仍由 `feeds.conf.default` 定义的 feeds 提供。上游构建依赖和许可证见 [README.upstream.md](README.upstream.md) 和 [COPYING](COPYING)。
 
@@ -10,8 +10,8 @@
 
 - **无线网络**使用联发科原厂 MTWiFi 驱动和 `mtwifi-cfg`，可在 LuCI 中配置。
 - **硬件转发与流控**集成联发科双 PPE 硬件 NAT 和 `luci-app-eqos-mtk`。
-- **MaoFan 主题**支持深浅色、桌面折叠侧栏、移动菜单和登录壁纸。可在 LuCI 中手动切换。
-- **家庭网络仪表盘**提供 WAN 速率、设备流量、连接明细、静态 DHCP 租约管理和 NAT 检测。
+- **NX 主题**使用 Q 版中国龙宝宝图标，支持深浅色、桌面折叠侧栏、移动菜单和登录壁纸。可在 LuCI 中手动切换。
+- **NX 仪表盘**提供 WAN 速率、设备流量、实时连接明细、静态 DHCP 租约管理和 NAT 检测。
 
 ---
 
@@ -23,7 +23,7 @@ nx30pro/
 │   └── workflows/
 │       └── build-nx30pro.yml              # GitHub Actions 云端一键全自动编译工作流
 ├── defconfig/                             # 上游设备基础配置
-├── package/                               # 固件软件包、驱动与 MaoFan 移植
+├── package/                               # 固件软件包、驱动与 NX 界面
 ├── target/                                # 硬件目标与镜像定义
 ├── feeds.conf.default                     # 上游软件包源配置
 ├── configs/
@@ -46,11 +46,11 @@ nx30pro/
 
 在 Linux 文件系统中检出仓库，进入根目录后运行 `bash ./build-local.sh`。使用 WSL2 时，可检出到 Linux 主目录。固件输出位于当前仓库的 `bin/targets/mediatek/mt7981/`。
 
-## 启用 MaoFan
+## 启用 NX 主题
 
-登录 LuCI 后，打开 **系统 → 系统 → 语言和界面**，在主题选项中选择 **Maofan**，保存并应用。可以在同一页面切回原主题。
+登录 LuCI 后，打开 **系统 → 系统 → 语言和界面**，在主题选项中选择 **NX**，保存并应用。可以在同一页面切换其他已安装主题。
 
-登录后可在 **主页** 查看家庭网络仪表盘，包括 WAN 速率、设备流量、连接明细、静态 DHCP 租约和 NAT 类型检测。采集服务配置保存在 `/etc/config/maofan`，修改后可运行 `/etc/init.d/maofan-collector restart` 使变更生效。硬件卸载后的连接可能无法由 conntrack 完整统计，设备流量以页面标注的数据源为准。
+打开 **NX 仪表盘 → 连接数 → 查看明细** 会弹出实时连接明细。可以按终端、TCP/UDP 和连接状态筛选，也可以搜索设备名、IP 或端口。采集服务配置保存在 `/etc/config/maofan`，修改后可运行 `/etc/init.d/maofan-collector restart` 使变更生效。硬件卸载后的连接可能无法由 conntrack 完整统计，设备流量以页面标注的数据源为准。
 
 登录页优先使用本地壁纸，其次读取采集服务缓存的 Bing 每日壁纸，离线时使用内置渐变。将 `.jpg`、`.jpeg`、`.png` 或 `.webp` 放到路由器的 `/www/luci-static/maofan/background/` 即可使用本地壁纸，也可以在 `/etc/config/maofan` 中将 `wallpaper_mode` 设为 `local`、`gradient` 或 `custom`。`custom` 模式需要同时设置 `wallpaper_url`。
 

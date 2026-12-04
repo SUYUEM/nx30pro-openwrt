@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=maofan-data
 PKG_VERSION:=1.0.0
-PKG_RELEASE:=2
+PKG_RELEASE:=3
 PKG_LICENSE:=Apache-2.0
 PKG_LICENSE_FILES:=LICENSE
 
@@ -11,7 +11,7 @@ include $(INCLUDE_DIR)/package.mk
 define Package/maofan-data
   SECTION:=luci
   CATEGORY:=LuCI
-  TITLE:=MaoFan telemetry collector and RPC backend
+  TITLE:=NX telemetry collector and RPC backend
   DEPENDS:=+ucode +ucode-mod-fs +ucode-mod-ubus +ucode-mod-uci +rpcd +rpcd-mod-iwinfo +curl +ca-bundle
 endef
 

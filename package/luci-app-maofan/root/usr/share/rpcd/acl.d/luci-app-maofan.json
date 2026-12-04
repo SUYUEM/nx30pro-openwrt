@@ -1,6 +1,6 @@
 {
 	"luci-app-maofan": {
-		"description": "Read Maofan dashboard and connection telemetry",
+		"description": "Read NX dashboard and connection telemetry",
 		"read": {
 			"ubus": {
 				"maofan": [ "snapshot", "connections", "static_ip_get" ]

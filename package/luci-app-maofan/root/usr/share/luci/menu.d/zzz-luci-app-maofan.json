@@ -1,6 +1,6 @@
 {
 	"admin/dashboard": {
-		"title": "主页",
+		"title": "NX 仪表盘",
 		"order": 0,
 		"action": {
 			"type": "view",

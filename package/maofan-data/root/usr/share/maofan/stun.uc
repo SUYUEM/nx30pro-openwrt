@@ -423,7 +423,8 @@ try {
 	if (!has_bin && !sock) {
 		if (sock_err)
 			result.socket_error = sock_err;
-		die('缺少 maofan-stun 工具或 ucode-mod-socket，请运行一键安装脚本升级或点击「测 NAT ↗」');
+		result.error_code = 'helper_unavailable';
+		die('NX 本地 NAT 检测工具不可用，可通过在线检测确认');
 	}
 
 	// Primary: user-configured / stun6.gou.fan:3478; single domestic backup: stun.miwifi.com:3478
