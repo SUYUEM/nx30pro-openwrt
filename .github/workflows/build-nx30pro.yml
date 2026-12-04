@@ -10,18 +10,14 @@ on:
   push:
     branches:
       - main
-    paths:
-      - 'configs/**'
-      - '.github/workflows/**'
-      - 'scripts/**'
 
 permissions:
   contents: write
   actions: write
 
 env:
-  REPO_URL: https://github.com/hanwckf/immortalwrt-mt798x.git
-  REPO_BRANCH: openwrt-21.02
+  UPSTREAM_URL: https://github.com/hanwckf/immortalwrt-mt798x
+  UPSTREAM_BRANCH: openwrt-21.02
   UPLOAD_FIRMWARE: true
   UPLOAD_RELEASE: true
   TZ: Asia/Shanghai
@@ -54,28 +50,17 @@ jobs:
           python3-pip python3-ply python3-docutils qemu-utils re2c rsync scons squashfs-tools subversion swig \
           texinfo uglifyjs upx-ucl unzip vim wget xmlto xxd zlib1g-dev
         sudo timedatectl set-timezone "$TZ"
-        sudo mkdir -p /workdir
-        sudo chown $USER:$USER /workdir
-
-    - name: Clone source code
-      working-directory: /workdir
-      run: |
-        df -hT $PWD
-        git clone --depth 1 $REPO_URL -b $REPO_BRANCH openwrt
-        ln -sf /workdir/openwrt $GITHUB_WORKSPACE/openwrt
 
     - name: Update and install feeds
       run: |
-        cd openwrt
         ./scripts/feeds update -a
         ./scripts/feeds install -a
 
     - name: Load pure configuration
       run: |
-        cd openwrt
         # 1. 采用 hanwckf 官方 MT7981 满血基础配置
         cp -f defconfig/mt7981-ax3000.config .config
-        
+
         # 2. 追加官方原生 LuCI 中文语言包与常用插件（纯净无第三方主题）
         cat >> .config <<EOF
         CONFIG_PACKAGE_luci-i18n-base-zh-cn=y
@@ -94,27 +79,25 @@ jobs:
         CONFIG_PACKAGE_iperf3=y
         CONFIG_PACKAGE_zram-swap=y
         EOF
-        
+
         # 3. 设置默认主机名与时区
         sed -i 's/ImmortalWrt/NX30-Pro/g' package/base-files/files/bin/config_generate 2>/dev/null || true
         sed -i "s/'UTC'/'CST-8'/g" package/base-files/files/bin/config_generate 2>/dev/null || true
         sed -i "s/timezone='0'/timezone='CST-8'/g" package/base-files/files/bin/config_generate 2>/dev/null || true
         sed -i "s/zonename='UTC'/zonename='Asia\/Shanghai'/g" package/base-files/files/bin/config_generate 2>/dev/null || true
-        
+
         make defconfig
 
     - name: Download package dependencies
       id: package
       run: |
-        cd openwrt
         make download -j8
-        find dl -size -1024c -exec ls -l {} \;
-        find dl -size -1024c -exec rm -f {} \;
+        find dl -type f -size -1024c -exec ls -l {} \;
+        find dl -type f -size -1024c -exec rm -f {} \;
 
     - name: Compile firmware
       id: compile
       run: |
-        cd openwrt
         echo -e "$(nproc) thread compile"
         make -j$(nproc) || make -j1 V=s
         echo "status=success" >> $GITHUB_OUTPUT
@@ -125,8 +108,8 @@ jobs:
       if: steps.compile.outputs.status == 'success' && !cancelled()
       run: |
         mkdir -p $GITHUB_WORKSPACE/firmware_output
-        find openwrt/bin/targets/ -type f -name "*h3c_nx30pro*" -exec cp -f {} $GITHUB_WORKSPACE/firmware_output/ \;
-        find openwrt/bin/targets/ -type f -name "*.buildinfo" -exec cp -f {} $GITHUB_WORKSPACE/firmware_output/ \;
+        find bin/targets/ -type f -name "*h3c_nx30pro*" -exec cp -f {} $GITHUB_WORKSPACE/firmware_output/ \;
+        find bin/targets/ -type f -name "*.buildinfo" -exec cp -f {} $GITHUB_WORKSPACE/firmware_output/ \;
         echo "FIRMWARE=$GITHUB_WORKSPACE/firmware_output" >> $GITHUB_ENV
         echo "status=success" >> $GITHUB_OUTPUT
         ls -lh $GITHUB_WORKSPACE/firmware_output/
@@ -145,8 +128,8 @@ jobs:
         echo "release_tag=NX30Pro-ImmortalWrt-Pure-$(date +"%Y.%m.%d-%H%M")" >> $GITHUB_OUTPUT
         touch release.txt
         echo "### H3C Magic NX30 Pro 满血纯净版 (原生默认主题) 固件" >> release.txt
-        echo "- 源码: [hanwckf/immortalwrt-mt798x]($REPO_URL)" >> release.txt
-        echo "- 分支: $REPO_BRANCH" >> release.txt
+        echo "- 上游: [hanwckf/immortalwrt-mt798x]($UPSTREAM_URL/tree/$UPSTREAM_BRANCH)" >> release.txt
+        echo "- 构建提交: [$GITHUB_SHA]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA)" >> release.txt
         echo "- 主题: 官方纯净原生默认主题 (无任何第三方冗余主题)" >> release.txt
         echo "- 无线驱动: 联发科原厂 MTWiFi 闭源驱动 (7.6.6.1) + mtwifi-cfg" >> release.txt
         echo "- 硬件加速: 双 PPE HWNAT 硬件 NAT 芯片级线速转发" >> release.txt

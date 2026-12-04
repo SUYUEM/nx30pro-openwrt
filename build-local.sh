@@ -6,10 +6,8 @@ set -e
 # 推荐系统: Ubuntu 20.04 / 22.04 LTS (x86_64) 或 WSL2 / Docker
 # ==========================================================
 
-REPO_URL="https://github.com/hanwckf/immortalwrt-mt798x.git"
-REPO_BRANCH="openwrt-21.02"
-WORK_DIR="$(pwd)/openwrt-build"
-CONFIG_FILE="$(pwd)/configs/mt7981-nx30pro.config"
+SOURCE_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+CONFIG_FILE="$SOURCE_DIR/configs/mt7981-nx30pro.config"
 
 echo "=== 1. 检查并安装编译依赖环境 ==="
 if [ "$(id -u)" -eq 0 ]; then
@@ -27,27 +25,22 @@ sudo apt install -y ack antlr3 asciidoc autoconf automake autopoint binutils bis
   python3-pip python3-ply python3-docutils qemu-utils re2c rsync scons squashfs-tools subversion swig \
   texinfo uglifyjs upx-ucl unzip vim wget xmlto xxd zlib1g-dev
 
-echo "=== 2. 克隆 hanwckf/immortalwrt-mt798x 源码 ==="
-if [ ! -d "$WORK_DIR" ]; then
-    git clone --depth 1 -b "$REPO_BRANCH" "$REPO_URL" "$WORK_DIR"
-fi
-cd "$WORK_DIR"
+echo "=== 2. 进入当前 ImmortalWrt 源码目录 ==="
+cd "$SOURCE_DIR"
 
 echo "=== 3. 更新并安装 Feeds ==="
 ./scripts/feeds update -a
 ./scripts/feeds install -a
 
 echo "=== 4. 应用 NX30 Pro 纯净配置 ==="
-if [ -f "$CONFIG_FILE" ]; then
-    cp -f "$CONFIG_FILE" .config
-fi
+cp -f "$CONFIG_FILE" .config
 
 make defconfig
 
 echo "=== 5. 预下载所有软件包缓存 ==="
 make download -j8
-find dl -size -1024c -exec ls -l {} \;
-find dl -size -1024c -exec rm -f {} \;
+find dl -type f -size -1024c -exec ls -l {} \;
+find dl -type f -size -1024c -exec rm -f {} \;
 
 echo "=== 6. 开始多线程编译 ==="
 CPU_CORES=$(nproc)

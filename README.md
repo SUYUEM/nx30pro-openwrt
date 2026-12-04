@@ -2,6 +2,8 @@
 
 本项目基于 **[hanwckf/immortalwrt-mt798x](https://github.com/hanwckf/immortalwrt-mt798x)** 源码，为 **新华三 H3C Magic NX30 Pro**（联发科 MT7981B / Filogic 820）定制打造：**满血原厂无线信号 + 双 PPE 硬件加速 + 官方纯净原生主题**（无任何第三方多余主题，纯净流畅）。
 
+上游 `openwrt-21.02` 源码已合并到仓库根目录。本地和 GitHub Actions 都编译当前检出的源码，LuCI 等软件包仍由 `feeds.conf.default` 定义的 feeds 提供。上游构建依赖和许可证见 [README.upstream.md](README.upstream.md) 和 [COPYING](COPYING)。
+
 ---
 
 ## 🚀 满血核心特性
@@ -20,6 +22,10 @@ nx30pro/
 ├── .github/
 │   └── workflows/
 │       └── build-nx30pro.yml              # GitHub Actions 云端一键全自动编译工作流
+├── defconfig/                             # 上游设备基础配置
+├── package/                               # 固件软件包与驱动源码
+├── target/                                # 硬件目标与镜像定义
+├── feeds.conf.default                     # 上游软件包源配置
 ├── configs/
 │   ├── mt7981-nx30pro.config              # 满血纯净版配置 (MTWiFi + HWNAT + 原生主题)
 │   └── openwrt-official-nx30pro.config    # 官方纯净开源版配置
@@ -28,6 +34,7 @@ nx30pro/
 │   └── diy-part2.sh                       # 编译前系统设置 (IP/主机名/时区)
 ├── build-local.sh                         # Linux / WSL2 本地一键编译脚本
 ├── Dockerfile                             # 容器化独立编译环境
+├── README.upstream.md                     # 上游说明
 └── README.md                              # 说明文档与刷机指南
 ```
 
@@ -39,6 +46,8 @@ nx30pro/
 2. 点击左侧的 **Build H3C NX30 Pro ImmortalWrt Firmware**。
 3. 点击右侧的 **Run workflow** 按钮启动构建。
 4. 编译完成后，在 **Releases** 即可直接下载官方纯净满血固件 `.bin`。
+
+在 Linux 文件系统中检出仓库，进入根目录后运行 `bash ./build-local.sh`。使用 WSL2 时，可检出到 Linux 主目录。固件输出位于当前仓库的 `bin/targets/mediatek/mt7981/`。
 
 ---
 
