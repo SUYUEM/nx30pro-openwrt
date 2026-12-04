@@ -56,16 +56,21 @@ jobs:
         ./scripts/feeds update -a
         ./scripts/feeds install -a
 
-    - name: Load pure configuration
+    - name: Load NX30 Pro configuration
       run: |
-        # 1. 采用 hanwckf 官方 MT7981 满血基础配置
+        # 使用上游 MT7981 软件包配置，只生成 NX30 Pro 镜像
         cp -f defconfig/mt7981-ax3000.config .config
+        sed -i -E '/^CONFIG_TARGET_DEVICE(_PACKAGES)?_mediatek_mt7981_DEVICE_/d' .config
 
-        # 2. 追加官方原生 LuCI 中文语言包与常用插件（纯净无第三方主题）
+        # 2. 追加 LuCI 中文语言包、可选主题与常用插件
         cat >> .config <<EOF
+        CONFIG_TARGET_DEVICE_mediatek_mt7981_DEVICE_h3c_nx30pro=y
+        CONFIG_TARGET_DEVICE_PACKAGES_mediatek_mt7981_DEVICE_h3c_nx30pro=""
         CONFIG_PACKAGE_luci-i18n-base-zh-cn=y
         CONFIG_PACKAGE_luci-i18n-firewall-zh-cn=y
         CONFIG_PACKAGE_luci-i18n-opkg-zh-cn=y
+        CONFIG_PACKAGE_luci-theme-maofan=y
+        CONFIG_PACKAGE_luci-app-maofan=y
         CONFIG_PACKAGE_luci-app-upnp=y
         CONFIG_PACKAGE_luci-i18n-upnp-zh-cn=y
         CONFIG_PACKAGE_luci-app-autoreboot=y
@@ -87,6 +92,13 @@ jobs:
         sed -i "s/zonename='UTC'/zonename='Asia\/Shanghai'/g" package/base-files/files/bin/config_generate 2>/dev/null || true
 
         make defconfig
+        grep -qx 'CONFIG_TARGET_DEVICE_mediatek_mt7981_DEVICE_h3c_nx30pro=y' .config
+        for package in luci-theme-maofan luci-app-maofan maofan-data ucode ucode-mod-fs ucode-mod-ubus ucode-mod-uci; do
+          if ! grep -qx "CONFIG_PACKAGE_$package=y" .config; then
+            echo "$package was not selected after make defconfig" >&2
+            exit 1
+          fi
+        done
 
     - name: Download package dependencies
       id: package
@@ -127,12 +139,13 @@ jobs:
       run: |
         echo "release_tag=NX30Pro-ImmortalWrt-Pure-$(date +"%Y.%m.%d-%H%M")" >> $GITHUB_OUTPUT
         touch release.txt
-        echo "### H3C Magic NX30 Pro 满血纯净版 (原生默认主题) 固件" >> release.txt
+        echo "### H3C Magic NX30 Pro ImmortalWrt 固件" >> release.txt
         echo "- 上游: [hanwckf/immortalwrt-mt798x]($UPSTREAM_URL/tree/$UPSTREAM_BRANCH)" >> release.txt
         echo "- 构建提交: [$GITHUB_SHA]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA)" >> release.txt
-        echo "- 主题: 官方纯净原生默认主题 (无任何第三方冗余主题)" >> release.txt
-        echo "- 无线驱动: 联发科原厂 MTWiFi 闭源驱动 (7.6.6.1) + mtwifi-cfg" >> release.txt
-        echo "- 硬件加速: 双 PPE HWNAT 硬件 NAT 芯片级线速转发" >> release.txt
+        echo "- 主题: 沿用默认主题，可在 LuCI 设置中切换到 MaoFan" >> release.txt
+        echo "- 仪表盘: MaoFan 家庭网络状态与流量采集" >> release.txt
+        echo "- 无线驱动: 上游 MediaTek MTWiFi 驱动与 mtwifi-cfg" >> release.txt
+        echo "- 硬件加速: MediaTek 双 PPE 硬件 NAT" >> release.txt
         echo "- 硬件流控: 联发科硬件 QoS (luci-app-eqos-mtk)" >> release.txt
         echo "- 后台地址: 192.168.1.1" >> release.txt
         echo "- 登录用户名: root" >> release.txt

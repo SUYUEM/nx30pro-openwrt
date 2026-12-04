@@ -1,0 +1,16 @@
+<% if not blank_page then %>
+		<% local version = require "luci.version" %>
+		</div>
+		<footer>
+			<span>
+				<a href="https://github.com/openwrt/luci">Powered by <%=pcdata(version.luciname)%> (<%=pcdata(version.luciversion)%>)</a>
+				/ <%=pcdata(version.distname)%> <%=pcdata(version.distversion)%>
+				/ <a class="mf-footer-theme" href="https://github.com/SUYUEM/luci-theme-maofan">MaoFan 猫点饭主题 1.0.0</a>
+			</span>
+			<ul class="breadcrumb pull-right" id="modemenu" style="display:none"></ul>
+		</footer>
+		<script src="<%=pcdata(media)%>/theme.js?v=1.0.0-2"></script>
+		<script>L.require('menu-bootstrap')</script>
+<% end %>
+	</body>
+</html>

@@ -1,0 +1,3 @@
+#!/bin/sh
+
+uci -q set luci.themes.Maofan=/luci-static/maofan && uci -q commit luci

@@ -2,7 +2,7 @@
 set -e
 
 # ==========================================================
-# H3C Magic NX30 Pro 满血性能 + 官方纯净原生主题 本地一键编译脚本
+# H3C Magic NX30 Pro 满血性能 + MaoFan 主题与仪表盘 本地一键编译脚本
 # 推荐系统: Ubuntu 20.04 / 22.04 LTS (x86_64) 或 WSL2 / Docker
 # ==========================================================
 
@@ -32,10 +32,16 @@ echo "=== 3. 更新并安装 Feeds ==="
 ./scripts/feeds update -a
 ./scripts/feeds install -a
 
-echo "=== 4. 应用 NX30 Pro 纯净配置 ==="
+echo "=== 4. 应用 NX30 Pro 固件配置 ==="
 cp -f "$CONFIG_FILE" .config
 
 make defconfig
+for package in luci-theme-maofan luci-app-maofan maofan-data ucode ucode-mod-fs ucode-mod-ubus ucode-mod-uci; do
+    if ! grep -qx "CONFIG_PACKAGE_$package=y" .config; then
+        echo "make defconfig 后未选中 $package" >&2
+        exit 1
+    fi
+done
 
 echo "=== 5. 预下载所有软件包缓存 ==="
 make download -j8

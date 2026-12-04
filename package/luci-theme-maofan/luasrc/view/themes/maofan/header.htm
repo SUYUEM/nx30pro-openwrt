@@ -1,0 +1,111 @@
+<%#
+ MaoFan theme for Lua LuCI, adapted from MaoFan and LuCI Bootstrap.
+ Copyright 2008 Steven Barth <steven@midlink.org>
+ Copyright 2012 David Menting <david@nut-bolt.nl>
+ Copyright 2008-2022 Jo-Philipp Wich <jow@mein.io>
+ Licensed under Apache-2.0.
+-%>
+<%
+	local disp = require "luci.dispatcher"
+	local http = require "luci.http"
+	local sys = require "luci.sys"
+	local util = require "luci.util"
+	local uci = require("luci.model.uci").cursor()
+	local version = require "luci.version"
+	local brand = uci:get("maofan", "main", "brand_title")
+	brand = type(brand) == "string" and brand:match("^%s*(.-)%s*$") or ""
+	local brand_title = brand ~= "" and brand or version.distname or "OpenWrt"
+
+	local board = util.ubus("system", "board") or {}
+	local node = disp.context.dispatched or {}
+	local page = node.title and translate(node.title) or ""
+	local title = board.hostname or "?"
+	if page ~= "" then
+		title = title .. " - " .. page
+	end
+	local lang = luci.i18n.context.lang
+	http.prepare_content("text/html")
+-%>
+<!DOCTYPE html>
+<html lang="<%=pcdata(lang)%>" data-darkmode="false">
+	<head>
+		<meta charset="utf-8">
+		<title><%=pcdata(title)%> - LuCI</title>
+		<meta name="viewport" content="width=device-width, initial-scale=1.0">
+		<script>
+			(function() {
+				try {
+					var mode = localStorage.getItem('maofan-mode') || 'auto';
+					var dark = mode === 'dark' || (mode === 'auto' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+					document.documentElement.setAttribute('data-darkmode', String(!!dark));
+					if (localStorage.getItem('maofan-sidebar') === 'collapsed')
+						document.documentElement.setAttribute('data-sidebar', 'collapsed');
+				} catch (e) {}
+			})();
+		</script>
+		<link rel="stylesheet" href="<%=pcdata(media)%>/cascade.css?v=1.0.0-2">
+		<link rel="icon" href="<%=pcdata(media)%>/cat-logo.svg" type="image/svg+xml">
+		<% if node.css then %>
+		<link rel="stylesheet" href="<%=pcdata(resource)%>/<%=pcdata(node.css)%>">
+		<% end %>
+		<% if css then %>
+		<style><%=css%></style>
+		<% end %>
+		<script src="<%=pcdata(url('admin', 'translations', lang))%>"></script>
+		<script src="<%=pcdata(resource)%>/cbi.js"></script>
+	</head>
+	<body class="lang_<%=pcdata(lang)%> <%=pcdata(page)%>" data-page="<%=pcdata(table.concat(disp.context.requestpath or {}, '-'))%>">
+		<% if not blank_page then %>
+		<header>
+			<a class="brand mf-brand-wordmark" href="<%=pcdata(url('admin'))%>" title="<%=pcdata(brand_title)%> · 猫点饭主题">
+				<span class="mf-brand-wrap">
+					<span class="mf-brand-name"><%=pcdata(brand_title)%></span>
+					<span class="mf-brand-pill" aria-hidden="true">
+						<img class="mf-brand-cat" src="<%=pcdata(media)%>/cat-logo.svg" alt="">
+					</span>
+				</span>
+			</a>
+			<button type="button" id="mf-menu-toggle" class="btn" aria-controls="topmenu" aria-expanded="false">菜单</button>
+			<ul class="nav" id="topmenu" style="display:none"></ul>
+			<div id="indicators" class="pull-right"></div>
+			<div class="mf-sidebar-foot">
+				<div id="mf-theme-toggle" class="mf-mode-switch" role="group" aria-label="深浅模式切换">
+					<button type="button" class="mf-mode-btn" data-mode="light" title="浅色模式" aria-label="浅色模式">
+						<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path></svg>
+					</button>
+					<button type="button" class="mf-mode-btn" data-mode="dark" title="深色模式" aria-label="深色模式">
+						<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"></path></svg>
+					</button>
+				</div>
+				<button type="button" id="mf-sidebar-toggle" class="mf-collapse-btn" title="折叠侧边栏" aria-label="折叠侧边栏" aria-expanded="true">
+					<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"></rect><path d="M9 4v16"></path><path class="mf-collapse-arrow" d="M15 9l-3 3 3 3"></path></svg>
+				</button>
+			</div>
+		</header>
+		<div id="maincontent" class="container">
+			<% if sys.process.info("uid") == 0 and sys.user.getuser("root") and not sys.user.getpasswd("root") then %>
+			<div class="alert-message warning">
+				<h4><%:No password set!%></h4>
+				<p><%:There is no password set on this router. Please configure a root password to protect the web interface.%></p>
+				<% if disp.lookup("admin/system/admin") then %>
+				<div class="right"><a class="btn" href="<%=pcdata(url('admin', 'system', 'admin'))%>"><%:Go to password configuration...%></a></div>
+				<% end %>
+			</div>
+			<% end %>
+			<% if board.rootfs_type == "initramfs" then %>
+			<div class="alert-message warning">
+				<h4><%:System running in recovery (initramfs) mode.%></h4>
+				<p><%:No changes to settings will be stored and are lost after rebooting. This mode should only be used to install a firmware upgrade%></p>
+				<% if disp.lookup("admin/system/flash") then %>
+				<div class="right"><a class="btn" href="<%=pcdata(url('admin', 'system', 'flash'))%>"><%:Go to firmware upgrade...%></a></div>
+				<% end %>
+			</div>
+			<% end %>
+			<noscript>
+				<div class="alert-message warning">
+					<h4><%:JavaScript required!%></h4>
+					<p><%:You must enable JavaScript in your browser or LuCI will not work properly.%></p>
+				</div>
+			</noscript>
+			<div id="tabmenu" style="display:none"></div>
+		<% end %>

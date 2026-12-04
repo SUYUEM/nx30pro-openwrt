@@ -1,17 +1,17 @@
-# H3C Magic NX30 Pro 满血纯净版 ImmortalWrt 固件（原生默认主题）
+# H3C Magic NX30 Pro · ImmortalWrt 固件
 
-本项目基于 **[hanwckf/immortalwrt-mt798x](https://github.com/hanwckf/immortalwrt-mt798x)** 源码，为 **新华三 H3C Magic NX30 Pro**（联发科 MT7981B / Filogic 820）定制打造：**满血原厂无线信号 + 双 PPE 硬件加速 + 官方纯净原生主题**（无任何第三方多余主题，纯净流畅）。
+面向 **新华三 H3C Magic NX30 Pro**（MediaTek MT7981B / Filogic 820）的 ImmortalWrt 固件。项目基于 `hanwckf/immortalwrt-mt798x` 的 `openwrt-21.02` 分支，保留原厂 MTWiFi 驱动和联发科硬件加速，并集成适配 Lua LuCI 的 MaoFan 主题和家庭网络仪表盘。 [上游源码](https://github.com/hanwckf/immortalwrt-mt798x/tree/openwrt-21.02)
 
 上游 `openwrt-21.02` 源码已合并到仓库根目录。本地和 GitHub Actions 都编译当前检出的源码，LuCI 等软件包仍由 `feeds.conf.default` 定义的 feeds 提供。上游构建依赖和许可证见 [README.upstream.md](README.upstream.md) 和 [COPYING](COPYING)。
 
 ---
 
-## 🚀 满血核心特性
+## 固件特性
 
-- **🎨 纯净原生界面**：采用官方原汁原味原生 LuCI 主题，全中文支持，轻量极速，无任何冗余第三方主题包。
-- **📶 联发科原厂 MTWiFi 闭源驱动 (7.6.6.1)** 与 `mtwifi-cfg`：满血发射功率与 160MHz 频宽，信号强劲稳定。
-- **⚡ 双 PPE 硬件 NAT (HWNAT)**：芯片级硬件线速转发，千兆带宽跑满时 CPU 占用 0%。
-- **🎯 联发科硬件 QoS (流控)**：集成 `luci-app-eqos-mtk`，硬件级限速与延迟保障。
+- **无线网络**使用联发科原厂 MTWiFi 驱动和 `mtwifi-cfg`，可在 LuCI 中配置。
+- **硬件转发与流控**集成联发科双 PPE 硬件 NAT 和 `luci-app-eqos-mtk`。
+- **MaoFan 主题**支持深浅色、桌面折叠侧栏、移动菜单和登录壁纸。可在 LuCI 中手动切换。
+- **家庭网络仪表盘**提供 WAN 速率、设备流量、连接明细、静态 DHCP 租约管理和 NAT 检测。
 
 ---
 
@@ -23,12 +23,12 @@ nx30pro/
 │   └── workflows/
 │       └── build-nx30pro.yml              # GitHub Actions 云端一键全自动编译工作流
 ├── defconfig/                             # 上游设备基础配置
-├── package/                               # 固件软件包与驱动源码
+├── package/                               # 固件软件包、驱动与 MaoFan 移植
 ├── target/                                # 硬件目标与镜像定义
 ├── feeds.conf.default                     # 上游软件包源配置
 ├── configs/
-│   ├── mt7981-nx30pro.config              # 满血纯净版配置 (MTWiFi + HWNAT + 原生主题)
-│   └── openwrt-official-nx30pro.config    # 官方纯净开源版配置
+│   ├── mt7981-nx30pro.config              # NX30 Pro 本地构建配置
+│   └── openwrt-official-nx30pro.config    # 官方 OpenWrt 配置参考
 ├── scripts/
 │   ├── diy-part1.sh                       # 编译前自定义源脚本
 │   └── diy-part2.sh                       # 编译前系统设置 (IP/主机名/时区)
@@ -40,14 +40,23 @@ nx30pro/
 
 ---
 
-## 触发云端自动构建 (GitHub Actions)
+## GitHub Actions 构建与固件下载
 
-1. 打开 GitHub 仓库 Actions 页面：[https://github.com/SUYUEM/nx30pro-openwrt/actions](https://github.com/SUYUEM/nx30pro-openwrt/actions)
-2. 点击左侧的 **Build H3C NX30 Pro ImmortalWrt Firmware**。
-3. 点击右侧的 **Run workflow** 按钮启动构建。
-4. 编译完成后，在 **Releases** 即可直接下载官方纯净满血固件 `.bin`。
+推送到 `main` 会自动构建 NX30 Pro 固件。也可在 Actions 中打开 **Build H3C NX30 Pro ImmortalWrt Firmware**，点击 **Run workflow** 手动构建。成功后可从该次运行的 Artifacts 或 Releases 下载固件。[Actions](https://github.com/SUYUEM/nx30pro-openwrt/actions) · [Releases](https://github.com/SUYUEM/nx30pro-openwrt/releases)
 
 在 Linux 文件系统中检出仓库，进入根目录后运行 `bash ./build-local.sh`。使用 WSL2 时，可检出到 Linux 主目录。固件输出位于当前仓库的 `bin/targets/mediatek/mt7981/`。
+
+## 启用 MaoFan
+
+登录 LuCI 后，打开 **系统 → 系统 → 语言和界面**，在主题选项中选择 **Maofan**，保存并应用。可以在同一页面切回原主题。
+
+登录后可在 **主页** 查看家庭网络仪表盘，包括 WAN 速率、设备流量、连接明细、静态 DHCP 租约和 NAT 类型检测。采集服务配置保存在 `/etc/config/maofan`，修改后可运行 `/etc/init.d/maofan-collector restart` 使变更生效。硬件卸载后的连接可能无法由 conntrack 完整统计，设备流量以页面标注的数据源为准。
+
+登录页优先使用本地壁纸，其次读取采集服务缓存的 Bing 每日壁纸，离线时使用内置渐变。将 `.jpg`、`.jpeg`、`.png` 或 `.webp` 放到路由器的 `/www/luci-static/maofan/background/` 即可使用本地壁纸，也可以在 `/etc/config/maofan` 中将 `wallpaper_mode` 设为 `local`、`gradient` 或 `custom`。`custom` 模式需要同时设置 `wallpaper_url`。
+
+主题和仪表盘基于 [MaoFan 1.0.0](https://github.com/SUYUEM/luci-theme-maofan/tree/83856ed270a5747fe1d4b08844e6bdce694c590f)。采集和 RPC 使用从 [OpenWrt 23.05](https://github.com/openwrt/openwrt/blob/openwrt-23.05/package/utils/ucode/Makefile) 回移植的 ucode 运行时，LuCI 仍使用 21.02 的 Lua 模板。
+
+此版本默认关闭仪表盘的在线更新提示，避免使用面向新版 LuCI 的上游安装包。移植版随本仓库固件更新。
 
 ---
 
