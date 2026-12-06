@@ -48,12 +48,14 @@ nx30pro/
 
 新版使用 Linux 6.12，面向 `hanwckf/bl-mt798x` 默认分区布局。新版流程从 GitHub Actions 的 **Build NX30 Pro 25.12 (64 MiB UBI)** 下载产物。流程检查内核 BTF、TCX 和 cgroup BPF，核对镜像的软件包清单，并把 UBI 工厂镜像限制在 52 MiB 以内。 [25.12 构建流程](https://github.com/SUYUEM/nx30pro-openwrt/actions/workflows/build-nx30pro-25.12.yml)
 
+25.12 出厂后台为 `http://192.168.124.1`，登录用户为 `root`，主机名为 `NX 30 Pro`。局域网 DNS 使用 `NX-30-Pro` 作为主机名别名。首次登录后请更换出厂密码。
+
 - 保留 MTWiFi、MTK HNAT、TurboACC、MTK 硬件 QoS、MWAN3、nlbwmon、dnsmasq-full 和 firewall4。
 - NX 主题和仪表盘直接使用上游 MaoFan 的 ucode 版。品牌显示为 NX，小图标使用现有金龙。在 **系统 → 系统 → 语言和界面** 中选择 NX。
 - Honk 使用官方 arm64 musl Clash API 精简核心。到 **服务 → Honk** 编辑配置和启动服务。GeoIP / GeoSite 数据按规则需要选装。Clash API 默认只监听回环地址。
 - 固件提供 WireGuard、ZeroTier 和 Tinyproxy。Honk、ZeroTier 和 Tinyproxy 默认关闭，WireGuard 在创建接口并添加对端公钥后使用。
 
-**远程管理**可通过 LuCI 的 **网络 → 接口** 创建 WireGuard 接口。只在 WAN 放行选定的 WireGuard UDP 端口，从 VPN 防火墙区域向路由器放行 HTTPS 和 SSH。没有公网入口时，可在 **服务 → ZeroTier** 加入私有网络，在控制台授权指定设备，并仅允许这些管理设备访问 LuCI 和 SSH。首次启用前先在 LAN 内设定 root 密码或配置 SSH 公钥。 [WireGuard 配置](https://openwrt.org/docs/guide-user/services/vpn/wireguard/server) · [ZeroTier 起步](https://docs.zerotier.com/start/)
+**远程管理**可通过 LuCI 的 **网络 → 接口** 创建 WireGuard 接口。只在 WAN 放行选定的 WireGuard UDP 端口，从 VPN 防火墙区域向路由器放行 HTTPS 和 SSH。没有公网入口时，可在 **服务 → ZeroTier** 加入私有网络，在控制台授权指定设备，并仅允许这些管理设备访问 LuCI 和 SSH。 [WireGuard 配置](https://openwrt.org/docs/guide-user/services/vpn/wireguard/server) · [ZeroTier 起步](https://docs.zerotier.com/start/)
 
 此版的 `factory.bin` 对应 MTK U-Boot 的 Web 恢复入口。先确认 `/proc/mtd` 中 `ubi` 的大小是 `04000000`，备份原固件的分区与配置；从 21.02 切换时使用干净配置。`sysupgrade.bin` 用于相同 25.12 MTK/NMBM 布局内的更新。切换后在 LAN 验证无线、HWNAT、代理和 VPN，再启用远程管理。 [MTK U-Boot 项目](https://github.com/hanwckf/bl-mt798x)
 

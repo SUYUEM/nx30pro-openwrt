@@ -51,13 +51,14 @@ jobs:
           checkout https://github.com/chasey-dev/immortalwrt-mt798x-rebase.git "$MTK_COMMIT" "$RUNNER_TEMP/openwrt"
           checkout https://github.com/SUYUEM/luci-theme-maofan.git "$MAOFAN_COMMIT" "$RUNNER_TEMP/maofan"
           checkout https://github.com/daeuniverse/openwrt-packages.git "$HONK_FEED_COMMIT" "$RUNNER_TEMP/honk-feed"
-          python3 firmware/nx30pro-25.12/prepare.py "$RUNNER_TEMP/openwrt" "$RUNNER_TEMP/maofan" "$RUNNER_TEMP/honk-feed"
 
       - name: Configure NX30 Pro and check component selection
         run: |
           config="$GITHUB_WORKSPACE/configs/mt7981-nx30pro-25.12.config"
           cd "$RUNNER_TEMP/openwrt"
           ./scripts/feeds update -a
+          python3 "$GITHUB_WORKSPACE/firmware/nx30pro-25.12/prepare.py" \
+            "$RUNNER_TEMP/openwrt" "$RUNNER_TEMP/maofan" "$RUNNER_TEMP/honk-feed"
           ./scripts/feeds install -a
           cp "$config" .config
           if ! make defconfig > defconfig.log 2>&1; then

@@ -4,6 +4,13 @@ import sys
 from pathlib import Path
 
 
+FACTORY_ADDRESS = "192.168.124.1"
+FACTORY_HOSTNAME = "NX 30 Pro"
+FACTORY_ROOT_HASH = (
+    "$6$MVFt1J7WA0RKNQ5l$G2K5WjuK6krhZzNNIOrIG/EYtpG2udWp7RQBH3jYJJFu4fGKU0Z1kmiddh5.narZ7OVTXtB4cFfSjHnHY7wb01"
+)
+
+
 def update(path, replacements):
     content = path.read_text(encoding="utf-8")
     for old, new in replacements.items():
@@ -11,6 +18,22 @@ def update(path, replacements):
             raise ValueError(f"{path}: upstream text changed: {old!r}")
         content = content.replace(old, new)
     path.write_text(content, encoding="utf-8", newline="\n")
+
+
+def prepare_factory_defaults(buildroot):
+    base_files = buildroot / "package/base-files/files"
+    update(base_files / "bin/config_generate", {
+        'ipad=${ipaddr:-"192.168.1.1"}': f'ipad=${{ipaddr:-"{FACTORY_ADDRESS}"}}',
+        "hostname='ImmortalWrt'": f"hostname='{FACTORY_HOSTNAME}'",
+    })
+    update(base_files / "etc/shadow", {"root:::0:99999:7:::": f"root:{FACTORY_ROOT_HASH}::0:99999:7:::"})
+
+    # The system display name contains spaces. Keep a DNS-safe local alias.
+    dnsmasq_init = buildroot / "package/network/services/dnsmasq/files/dnsmasq.init"
+    hostname_lookup = 'routername="$( uci_get system @system[0] hostname $routerstub )"'
+    update(dnsmasq_init, {hostname_lookup: hostname_lookup + '\n\t\troutername="${routername// /-}"'})
+    system_view = buildroot / "feeds/luci/modules/luci-mod-system/htdocs/luci-static/resources/view/system/system.js"
+    update(system_view, {"o.datatype = 'hostname';": f'''o.datatype = "or(hostname,'{FACTORY_HOSTNAME}')";'''})
 
 
 def prepare_theme(source, packages, icon):
@@ -78,5 +101,6 @@ if __name__ == "__main__":
     packages = buildroot / "package/nx30pro"
     packages.mkdir()
     icon = project / "package/luci-theme-maofan/htdocs/luci-static/maofan/nx-golden-dragon.png"
+    prepare_factory_defaults(buildroot)
     prepare_theme(theme_source, packages, icon)
     prepare_honk(honk_feed, packages, overlay / "honk")
