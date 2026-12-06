@@ -25,7 +25,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     env:
-      MTK_COMMIT: 458d2f7e9295ee3709dc4f0d5ca5fabbd4cc1863
+      MTK_COMMIT: 573c5cd287b2a27308f187903c288f0292b81946
       MAOFAN_COMMIT: 83856ed270a5747fe1d4b08844e6bdce694c590f
       HONK_FEED_COMMIT: 2feceaca37f9f54754a95a574a86220f508854ac
     steps:
@@ -36,12 +36,13 @@ jobs:
       - name: Install build tools
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache
+          sudo docker image prune --all --force || true
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential clang clangd flex gawk gettext libelf-dev libncurses-dev \
-            libssl-dev llvm pahole python3-setuptools rsync swig unzip zlib1g-dev zstd \
-            bison ccache cmake device-tree-compiler file git jq libzstd-dev lld \
-            patch pkgconf qemu-utils texinfo u-boot-tools wget xsltproc xxd
+            build-essential bzip2 clang cpio flex gawk gettext libelf-dev libncurses-dev \
+            libssl-dev llvm pahole python3-pyelftools python3-setuptools rsync swig unzip \
+            zlib1g-dev zstd bison ccache cmake device-tree-compiler file git jq libzstd-dev \
+            lld patch pkgconf qemu-utils texinfo u-boot-tools wget xsltproc xxd
           df -h "$RUNNER_TEMP"
 
       - name: Prepare pinned firmware and packages
@@ -71,17 +72,18 @@ jobs:
             exit 1
           fi
           cat defconfig.log
-          missing=$(grep -Fxvf .config <(grep -E '^CONFIG_[^=]+=.*$' "$config") || true)
-          if [[ -n "$missing" ]]; then
-            while IFS= read -r option; do
-              printf '::error title=Required configuration was dropped::%s\n' "$option"
-            done <<< "$missing"
+          if ! report=$(python3 "$GITHUB_WORKSPACE/firmware/nx30pro-25.12/verify.py" \
+            --check-config "$config" .config 2>&1); then
+            printf '%s\n' "$report"
+            printf '::error title=Invalid build configuration::%s\n' "${report//$'\n'/%0A}"
             exit 1
           fi
+          printf '%s\n' "$report"
 
       - name: Build firmware
         shell: bash
         run: |
+          set -o pipefail
           cd "$RUNNER_TEMP/openwrt"
           make download -j8
           if ! make -j"$(nproc)" && ! make -j1 V=s 2>&1 | tee build-retry.log; then

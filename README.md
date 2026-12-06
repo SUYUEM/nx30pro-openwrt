@@ -9,7 +9,8 @@
 | 原厂无线与硬件加速 | MTWiFi、MTK HNAT、TurboACC、MTK 硬件 QoS，支持在 LuCI 中配置无线和加速 |
 | 网络管理 | MWAN3 多 WAN 策略路由、nlbwmon 流量统计、dnsmasq-full DNS / DHCP、firewall4 防火墙 |
 | NX 主题与仪表盘 | 金龙小图标、深浅色模式、WAN 速率、设备流量、实时连接明细、静态 DHCP 租约和 NAT 检测 |
-| 代理与远程管理 | 精简 Honk、WireGuard、ZeroTier、Tinyproxy |
+| 代理与远程管理 | Honk（`stockalloc` 小内存版，内置 doona-lite / doona 与 Clash API）、WireGuard、ZeroTier、Tinyproxy |
+| 小内存与系统工具 | `zram-swap` 内存压缩、RAM 释放（`luci-app-ramfree`）、APK 软件包管理、Web 终端（`ttyd`） |
 
 NX 主题和仪表盘沿用 MaoFan 的新版 ucode 实现。在 LuCI 的 **系统 → 系统 → 语言和界面** 选择 **NX**。进入 **NX 仪表盘 → 连接数 → 查看明细**，可按终端、TCP／UDP 或连接状态筛选，也可搜索设备名、IP 或端口。启用硬件卸载后，conntrack 可能只记录部分连接。 [MaoFan 上游](https://github.com/SUYUEM/luci-theme-maofan/tree/83856ed270a5747fe1d4b08844e6bdce694c590f)
 
@@ -34,7 +35,7 @@ NX 主题和仪表盘沿用 MaoFan 的新版 ucode 实现。在 LuCI 的 **系�
 | 登录用户 | `root` |
 | 主机名 | `NX 30 Pro`，局域网 DNS 别名为 `NX-30-Pro` |
 
-首次登录后请更换出厂密码，再启用远程管理。Honk、ZeroTier 和 Tinyproxy 默认关闭。Honk 可从 **服务 → Honk** 配置，Clash API 默认监听回环地址，GeoIP 和 GeoSite 数据按实际规则选装。
+首次登录后请更换出厂密码，再启用远程管理。Honk、ZeroTier 和 Tinyproxy 默认关闭。Honk 可从 **服务 → Honk** 配置，采用适合 256 MiB 内存的 `stockalloc` 构建，默认开启轻量的 `doona-lite` 面板（`http://<路由器IP>:9527/`），Clash API 默认监听回环地址，GeoIP 和 GeoSite 数据按实际规则选装。
 
 使用 WireGuard 时，从 **网络 → 接口** 创建接口并添加管理设备的公钥。WAN 仅放行所选的 WireGuard UDP 端口，LuCI 和 SSH 从 VPN 访问。没有公网入口时，可在 **服务 → ZeroTier** 加入私有网络，再授权管理设备。 [WireGuard 配置](https://openwrt.org/docs/guide-user/services/vpn/wireguard/server) · [ZeroTier 起步](https://docs.zerotier.com/start/)
 

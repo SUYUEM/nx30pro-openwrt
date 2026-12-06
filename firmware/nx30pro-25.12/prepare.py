@@ -1,4 +1,3 @@
-import re
 import shutil
 import sys
 from pathlib import Path
@@ -79,26 +78,27 @@ def prepare_honk(feed, packages, overlay):
     shutil.copyfile(overlay / "Makefile", honk / "Makefile")
     for name in ("luci-app-honk", "luci-lib-daeuniverse"):
         shutil.copytree(feed / name, packages / name)
-    app = packages / "luci-app-honk/htdocs/luci-static/resources"
-    shutil.copyfile(overlay / "luci-main.js", app / "view/honk/main.js")
-    (app / "honk/nativeapi.js").unlink()
 
     config = honk / "files/config.dae"
     defaults = config.read_text(encoding="utf-8")
     start = defaults.index("global {")
     comment = "# Add proxy nodes and rules in LuCI before enabling Honk.\n\n"
     defaults = comment + defaults[start:]
-    defaults, removed = re.subn(r"^    native_api \{\n.*?^    \}\n", "", defaults, flags=re.M | re.S)
-    if removed != 1:
-        raise ValueError("Expected one upstream native API block")
-    defaults = defaults.replace("    wan_interface: auto\n", "")
-    defaults = defaults.replace("    # dnsmasq is the local DNS upstream. Its own queries leave through the WAN\n"
-                                "    # hook; without this rule honk would intercept them and send them back to\n"
-                                "    # dnsmasq, a loop that times out every lookup.",
-                                "    # Keep dnsmasq lookups direct if the firewall itself is later proxied.")
-    defaults = defaults.replace("    # Clash-compatible API (optional; served on loopback only). The embedded\n"
-                                "    # doona UI uses the native API below.",
-                                "    # Keep the optional Clash API on loopback.")
+    replacements = {
+        "    wan_interface: auto\n": "",
+        "        ui: 'embedded'\n"
+        "        # ui: 'embedded-lite'   # doona lite, honk v0.1.0-beta.4 and later\n":
+            "        ui: 'embedded-lite'\n"
+            "        # ui: 'embedded'        # full doona UI is also built in\n",
+        "    # dnsmasq is the local DNS upstream. Its own queries leave through the WAN\n"
+        "    # hook; without this rule honk would intercept them and send them back to\n"
+        "    # dnsmasq, a loop that times out every lookup.":
+            "    # Keep dnsmasq lookups direct if the firewall itself is later proxied.",
+    }
+    for old, new in replacements.items():
+        if old not in defaults:
+            raise ValueError(f"{config}: upstream text changed: {old!r}")
+        defaults = defaults.replace(old, new)
     config.write_text(defaults, encoding="utf-8", newline="\n")
 
 

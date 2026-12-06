@@ -27,11 +27,32 @@ def require(available, needed, label):
         raise ValueError(f"Missing {label}: {', '.join(missing)}")
 
 
+def read_config(path):
+    options = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.startswith("CONFIG_") and "=" in line:
+            name, value = line.split("=", 1)
+            options[name] = value
+        elif line.startswith("# CONFIG_") and line.endswith(" is not set"):
+            options[line.removeprefix("# ").removesuffix(" is not set")] = "n"
+    return options
+
+
+def verify_config(config, effective_config):
+    requested = read_config(config)
+    effective = read_config(effective_config)
+    mismatches = []
+    for name, expected in requested.items():
+        actual = effective.get(name, "n")
+        if actual != expected:
+            mismatches.append(f"{name}={expected} requested, got {actual}")
+    if mismatches:
+        raise ValueError("Build configuration mismatch:\n" + "\n".join(mismatches))
+    return requested
+
+
 def verify(buildroot, config, output):
-    requested = config.read_text().splitlines()
-    selected = set((buildroot / ".config").read_text().splitlines())
-    require(selected, (line for line in requested if line.startswith("CONFIG_") and "=" in line),
-            "build settings")
+    requested = verify_config(config, buildroot / ".config")
     kernel = exactly_one(buildroot.glob("build_dir/target-*/linux-mediatek_filogic/linux-6.12*/.config"),
                          "Filogic Linux 6.12 configuration")
     require(set(kernel.read_text().splitlines()), (f"CONFIG_{option}=y" for option in REQUIRED_KERNEL),
@@ -40,10 +61,11 @@ def verify(buildroot, config, output):
     target = buildroot / "bin/targets/mediatek/filogic"
     index = json.loads((target / "profiles.json").read_text())
     profile = index["profiles"][DEVICE]
-    manifest = exactly_one(target.glob(f"*{DEVICE}.manifest"), "firmware manifest")
+    manifests = list(target.glob(f"*{DEVICE}.manifest")) or list(target.glob("*.manifest"))
+    manifest = exactly_one(manifests, "firmware manifest")
     installed = {line.split(" - ", 1)[0] for line in manifest.read_text().splitlines()}
-    require(installed, (line.removeprefix("CONFIG_PACKAGE_").removesuffix("=y")
-                        for line in requested if line.startswith("CONFIG_PACKAGE_") and line.endswith("=y")),
+    require(installed, (name.removeprefix("CONFIG_PACKAGE_") for name, value in requested.items()
+                        if name.startswith("CONFIG_PACKAGE_") and value == "y"),
             "firmware packages")
 
     # Profiles contain image names already resolved by the build system.
@@ -76,4 +98,11 @@ def verify(buildroot, config, output):
 
 
 if __name__ == "__main__":
-    verify(*map(Path, sys.argv[1:]))
+    if sys.argv[1:2] == ["--check-config"]:
+        try:
+            verify_config(*map(Path, sys.argv[2:]))
+        except ValueError as error:
+            sys.exit(str(error))
+        print("Validated requested enabled and disabled build settings")
+    else:
+        verify(*map(Path, sys.argv[1:]))
