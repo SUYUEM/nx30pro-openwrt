@@ -3181,8 +3181,20 @@ html[data-darkmode="true"] .mf-dot.is-down {
 }
 
 /* Clients online / offline tabs & offline row styling */
+.mf-devices-card .mf-card-title-left,
+.mf-ports-card-head .mf-card-title-left {
+	flex-wrap: wrap;
+}
+
 .mf-client-tabs {
+	flex: none;
 	margin-left: 4px;
+}
+
+.mf-client-tabs .mf-seg-btn,
+.mf-ports-card-head .mf-pill-muted {
+	flex: none;
+	white-space: nowrap;
 }
 
 .mf-row-offline .mf-dev-ico-box {
