@@ -1,4 +1,4 @@
-name: Build H3C NX30 Pro ImmortalWrt Firmware
+name: Build H3C NX30 Pro ImmortalWrt 21.02 Firmware
 
 on:
   workflow_dispatch:
@@ -10,6 +10,11 @@ on:
   push:
     branches:
       - main
+    paths-ignore:
+      - README.md
+      - .github/workflows/build-nx30pro-25.12.yml
+      - configs/mt7981-nx30pro-25.12.config
+      - firmware/nx30pro-25.12/**
 
 permissions:
   contents: write
@@ -139,7 +144,7 @@ jobs:
       run: |
         echo "release_tag=NX30Pro-ImmortalWrt-Pure-$(date +"%Y.%m.%d-%H%M")" >> $GITHUB_OUTPUT
         touch release.txt
-        echo "### H3C Magic NX30 Pro ImmortalWrt 固件" >> release.txt
+        echo "### H3C Magic NX30 Pro ImmortalWrt 21.02 固件" >> release.txt
         echo "- 上游: [hanwckf/immortalwrt-mt798x]($UPSTREAM_URL/tree/$UPSTREAM_BRANCH)" >> release.txt
         echo "- 构建提交: [$GITHUB_SHA]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA)" >> release.txt
         echo "- 主题: 沿用默认主题，可在 LuCI 设置中切换到 NX" >> release.txt
@@ -159,5 +164,6 @@ jobs:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       with:
         tag_name: ${{ steps.tag.outputs.release_tag }}
+        name: H3C Magic NX30 Pro · ImmortalWrt 21.02 · ${{ steps.tag.outputs.release_tag }}
         body_path: release.txt
         files: ${{ env.FIRMWARE }}/*

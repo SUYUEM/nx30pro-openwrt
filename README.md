@@ -19,6 +19,8 @@ NX 主题和仪表盘沿用 MaoFan 的新版 ucode 实现。在 LuCI 的 **系�
 
 打开 **Build NX30 Pro 25.12 (64 MiB UBI)**，从成功运行的 **Artifacts** 下载镜像和 SHA-256 校验文件。构建会核对必装包、Honk 所需的 BTF、TCX 和 cgroup BPF，并要求工厂 UBI 镜像在 **52 MiB 以内**，为 64 MiB 分区留出余量。 [25.12 GitHub Actions](https://github.com/SUYUEM/nx30pro-openwrt/actions/workflows/build-nx30pro-25.12.yml)
 
+下载前请核对版本和文件名。Releases 中标签以 `NX30Pro-ImmortalWrt-Pure-` 开头的镜像属于 21.02。25.12 镜像的文件名包含 `h3c_magic-nx30-pro-mtkuboot`。
+
 | 镜像 | 使用场景 |
 | --- | --- |
 | `*h3c_magic-nx30-pro-mtkuboot-squashfs-factory.bin` | 在匹配布局的 MTK U-Boot Web 恢复入口首次刷入 |

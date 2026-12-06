@@ -68,7 +68,7 @@ jobs:
             exit 1
           fi
           cat defconfig.log
-          missing=$(grep -Fxvf .config <(grep -E '^CONFIG_.*=[ym]$' "$config") || true)
+          missing=$(grep -Fxvf .config <(grep -E '^CONFIG_[^=]+=.*$' "$config") || true)
           if [[ -n "$missing" ]]; then
             while IFS= read -r option; do
               printf '::error title=Required configuration was dropped::%s\n' "$option"
@@ -77,10 +77,17 @@ jobs:
           fi
 
       - name: Build firmware
+        shell: bash
         run: |
           cd "$RUNNER_TEMP/openwrt"
           make download -j8
-          make -j"$(nproc)" || make -j1 V=s
+          if ! make -j"$(nproc)" && ! make -j1 V=s 2>&1 | tee build-retry.log; then
+            grep -E '(^|[[:space:]])(fatal )?error:|ERROR: (modpost|package/)|No space left' build-retry.log |
+              tail -n 8 | while IFS= read -r message; do
+                printf '::error title=Firmware compilation::%s\n' "${message//%/%25}"
+              done || true
+            exit 1
+          fi
 
       - name: Verify kernel, package manifest and UBI image size
         run: |
