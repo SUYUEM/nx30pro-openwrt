@@ -55,11 +55,13 @@ let filter_ip = type(req.ip) == 'string' ? trim(req.ip) : '';
 let filter_proto = type(req.proto) == 'string' ? lc(trim(req.proto)) : '';
 let filter_state = type(req.state) == 'string' ? lc(trim(req.state)) : '';
 let filter_q = type(req.q) == 'string' ? lc(trim(req.q)) : '';
+let ipv6_endpoint = match(filter_q, /^\[([a-f0-9:.]+)\]:([0-9]+)$/);
+if (ipv6_endpoint)
+	filter_q = ipv6_endpoint[1] + ':' + ipv6_endpoint[2];
 let limit = +(req.limit ?? 200);
 if (limit != limit || limit < 10)
 	limit = 200;
-if (limit > 500)
-	limit = 500;
+limit = int(min(limit, 500));
 
 // Load custom device names/icons from /etc/config/maofan
 let custom_by_mac = {};
@@ -149,7 +151,7 @@ function state_group(proto, raw_state, assured) {
 	if (proto == 'tcp') {
 		if (raw_state == 'ESTABLISHED')
 			return 'established';
-		if (raw_state == 'TIME_WAIT' || raw_state == 'CLOSE_WAIT' || raw_state == 'FIN_WAIT' || raw_state == 'LAST_ACK' || raw_state == 'CLOSE')
+		if (raw_state == 'TIME_WAIT' || raw_state == 'CLOSE_WAIT' || raw_state == 'FIN_WAIT' || raw_state == 'LAST_ACK' || raw_state == 'CLOSING' || raw_state == 'CLOSE')
 			return 'closing';
 		return 'other';
 	}
@@ -158,7 +160,7 @@ function state_group(proto, raw_state, assured) {
 	return 'other';
 }
 
-let raw_ct = fs.readfile('/proc/net/nf_conntrack') ?? '';
+let conntrack = fs.open('/proc/net/nf_conntrack', 'r');
 let summary = {
 	total: 0,
 	max: num('/proc/sys/net/netfilter/nf_conntrack_max') ?? 0,
@@ -172,10 +174,18 @@ let summary = {
 
 let by_device = {};
 let entries = [];
+let matched = 0;
+let cutoff = null;
 
-for (let line in split(raw_ct, '\n')) {
-	if (!length(line))
-		continue;
+function priority(group) {
+	return group == 'established' ? 2 : (group == 'closing' ? 0 : 1);
+}
+
+function compare_entries(a, b) {
+	return priority(b.state_group) - priority(a.state_group) || b.bytes - a.bytes || b.timeout - a.timeout;
+}
+
+for (let line = conntrack?.read('line'); length(line); line = conntrack.read('line')) {
 	let tokens = split(trim(line), /\s+/);
 	if (length(tokens) < 6)
 		continue;
@@ -289,6 +299,9 @@ for (let line in split(raw_ct, '\n')) {
 			continue;
 	}
 
+	matched++;
+	if (cutoff && (priority(cutoff.state_group) - priority(grp) || cutoff.bytes - total_bytes || cutoff.timeout - timeout) > 0)
+		continue;
 	push(entries, {
 		proto,
 		state: raw_state || (assured ? 'ASSURED' : 'ACTIVE'),
@@ -306,28 +319,26 @@ for (let line in split(raw_ct, '\n')) {
 		bytes: total_bytes,
 		packets: total_pkts
 	});
+	// Keep only the best candidates from each batch without losing the match count.
+	if (length(entries) >= limit * 2) {
+		sort(entries, compare_entries);
+		entries = slice(entries, 0, limit);
+		cutoff = entries[limit - 1];
+	}
 }
+conntrack?.close();
 
 let devices_ranked = values(by_device);
 sort(devices_ranked, (a, b) => b.count - a.count);
 
-sort(entries, (a, b) => {
-	let sa = a.state_group == 'established' ? 2 : (a.state_group == 'closing' ? 0 : 1);
-	let sb = b.state_group == 'established' ? 2 : (b.state_group == 'closing' ? 0 : 1);
-	if (sb != sa) return sb - sa;
-	if (b.bytes != a.bytes) return b.bytes - a.bytes;
-	return b.timeout - a.timeout;
-});
-
-let matched = length(entries);
-if (matched > limit)
-	entries = slice(entries, 0, limit);
+sort(entries, compare_entries);
 
 print({
 	time: time(),
+	available: conntrack != null,
 	summary,
 	devices: slice(devices_ranked, 0, 24),
 	matched,
 	limit,
-	entries
+	entries: slice(entries, 0, limit)
 }, '\n');

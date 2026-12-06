@@ -1,6 +1,3 @@
-@import url("bootstrap.css");
-@import url("palette.css?v=1");
-
 /* Map the base LuCI controls to NX colors. */
 :root {
 	--background-color-high: var(--mf-card);
@@ -16,6 +13,108 @@
 	--primary-color-medium: var(--mf-primary);
 	--primary-color-low: var(--mf-ink);
 	--nx-page-edge: max(var(--nx-gutter), calc((100vw - var(--nx-sidebar-width) - var(--nx-content-width)) / 2));
+}
+
+/* LuCI 21.02 Bootstrap compatibility for NX forms and status views. */
+* {
+	scroll-margin-top: 40px;
+}
+
+*::before, *::after {
+	box-sizing: border-box;
+}
+
+textarea, pre {
+	font-family: monospace;
+}
+
+.control-group {
+	display: inline-flex;
+	gap: .2em;
+}
+
+.control-group > :is(input, select) + :not(input):not(select) {
+	margin-left: calc(-.2em - 2px);
+	border-radius: 0 3px 3px 0;
+	padding: 0 6px;
+}
+
+.cbi-dynlist > .item {
+	padding: 6px 2em 6px 4px;
+	pointer-events: auto;
+	cursor: move;
+	user-select: text;
+}
+
+.cbi-dynlist > .item.drag-over,
+.cbi-dynlist > .add-item > .drag-over {
+	border-top: 1px solid var(--text-color-highest);
+}
+
+.cbi-dynlist > .item.dragging {
+	opacity: .5;
+}
+
+.cbi-dynlist > .item > span {
+	pointer-events: none;
+}
+
+.cbi-value-field > .cbi-checkbox,
+.cbi-value-field > div > .cbi-radio {
+	height: 30px;
+	display: inline-flex;
+	align-items: center;
+}
+
+.cbi-radio {
+	cursor: pointer;
+	gap: .125em;
+}
+
+input[type="file"] {
+	background-color: transparent;
+}
+
+.modal > .button-row {
+	display: flex;
+	justify-content: space-between;
+	gap: .5em;
+}
+
+.modal > .button-row > button:first-of-type {
+	margin-right: auto;
+}
+
+.cbi-dropdown img {
+	max-height: 1.6em;
+	width: auto;
+}
+
+.cbi-dropdown[open] > ul.dropdown > li:hover {
+	background: var(--primary-color-low);
+	color: var(--on-primary-color);
+}
+
+.cbi-dropdown[open] > ul.dropdown > li[selected]:hover {
+	background: linear-gradient(90deg, var(--primary-color-medium) 50%, var(--primary-color-low));
+}
+
+th[data-sortable-row] { cursor: pointer; }
+th[data-sort-direction="asc"]::after { content: "\a0\25b2"; }
+th[data-sort-direction="desc"]::after { content: "\a0\25bc"; }
+
+[data-page="admin-system-admin-sshkeys"] .cbi-dynlist {
+	max-width: none;
+}
+
+html[data-darkmode="true"] [data-page^="admin-status-realtime-"] #view > div > div > div[style],
+html[data-darkmode="true"] [data-page^="admin-status-realtime-"] #view > div > div > div > div[style],
+html[data-darkmode="true"] [data-page="admin-status-channel_analysis"] #view > div > div > div > div > div[style] {
+	background-color: var(--background-color-high) !important;
+}
+
+html[data-darkmode="true"] :is([data-page^="admin-status-realtime-"], [data-page="admin-status-channel_analysis"]) #view svg > line[style] {
+	stroke: #fff !important;
 }
 
 body {

@@ -9,13 +9,16 @@ on:
       - configs/mt7981-nx30pro-25.12.config
       - firmware/nx30pro-25.12/**
       - package/luci-theme-maofan/htdocs/luci-static/maofan/nx-golden-dragon.png
+      - package/luci-app-maofan/htdocs/luci-static/resources/maofan/**
+      - package/maofan-data/root/usr/share/maofan/connections.uc
+      - package/maofan-data/root/usr/share/maofan/collector.uc
 
 permissions:
   contents: read
 
 concurrency:
   group: nx30pro-25.12-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:

@@ -510,15 +510,16 @@ function poll_conntrack_accounting() {
 		if (acct == '0')
 			fs.writefile('/proc/sys/net/netfilter/nf_conntrack_acct', '1\n');
 	}
-	let raw = fs.readfile('/proc/net/nf_conntrack');
-	if (!raw)
+	let conntrack = fs.open('/proc/net/nf_conntrack', 'r');
+	let first_line = conntrack?.read('line');
+	if (!length(first_line)) {
+		conntrack?.close();
 		return false;
+	}
 
 	let cur_flows = {};
 	let has_any_bytes = false;
-	for (let line in split(raw, '\n')) {
-		if (!length(line))
-			continue;
+	for (let line = first_line; length(line); line = conntrack.read('line')) {
 		let parts = split(trim(line), /\s+/);
 		let plen = length(parts);
 		if (plen < 12)
@@ -591,6 +592,7 @@ function poll_conntrack_accounting() {
 		if (dtx > 0)
 			ct_totals[mac].tx += dtx;
 	}
+	conntrack.close();
 	ct_prev_flows = cur_flows;
 	ct_initialized = true;
 	let acct_now = trim(fs.readfile('/proc/sys/net/netfilter/nf_conntrack_acct') ?? '');

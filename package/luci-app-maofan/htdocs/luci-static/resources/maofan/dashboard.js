@@ -707,7 +707,6 @@ function mount(root, api) {
 	var deviceBase = null;
 	var fallbackDeviceRates = {};
 	var last = null;
-	var lastWanDevice = null;
 	var samples = [];
 	var trafficView = '15m'; // '15m' | 'today' | '7d'
 	var showAllDevices = false;
@@ -715,7 +714,9 @@ function mount(root, api) {
 	var trafficPeriodMode = 'today'; // 'today' | 'period' (month)
 	var stopped = false;
 	var busy = false;
-	var first = true;
+	var pendingDelay = null;
+	var consecutiveFailures = 0;
+	var wasConnected = root.isConnected;
 	var needHistory = true;
 	var lastTickTime = 0;
 	var timer = null;
@@ -723,8 +724,9 @@ function mount(root, api) {
 	var errorText = '';
 	var ui = null;
 	var rowMap = new Map();
-	var latestDeviceList = [];
 	var allDeviceList = [];
+	var portsSignature = null;
+	var radiosSignature = null;
 	var selectedMac = null;
 	var connModal = null;
 	var deviceDrawer = null;
@@ -732,14 +734,19 @@ function mount(root, api) {
 	var updateModal = null;
 	var latestUpdateInfo = null;
 
-	var css = document.createElement('link');
-	css.rel = 'stylesheet';
-	css.href = (typeof L !== 'undefined' ? L.resource() : '/resources') + '/maofan/dashboard.css?v=' + VERSION + '-3';
-	document.head.appendChild(css);
+	if (!document.querySelector('link[data-nx-dashboard]')) {
+		var css = document.createElement('link');
+		css.rel = 'stylesheet';
+		css.href = (typeof L !== 'undefined' ? L.resource() : '/resources') + '/maofan/dashboard.css?v=' + VERSION + '-4';
+		css.setAttribute('data-nx-dashboard', '');
+		document.head.appendChild(css);
+	}
 	root.classList.add('mf-dashboard');
 
 	var observer = new MutationObserver(function() {
-		if (!root.isConnected && !first)
+		if (root.isConnected)
+			wasConnected = true;
+		else if (wasConnected)
 			cleanup();
 	});
 	observer.observe(document.body, { childList: true, subtree: true });
@@ -757,8 +764,10 @@ function mount(root, api) {
 	document.addEventListener('keydown', onKeyDown);
 
 	function onVisibilityChange() {
-		if (stopped || document.hidden)
+		if (document.hidden) {
+			clearTimeout(timer);
 			return;
+		}
 		var nowSec = Math.floor(Date.now() / 1000);
 		if (lastTickTime && (nowSec - lastTickTime) > 15)
 			needHistory = true;
@@ -767,6 +776,8 @@ function mount(root, api) {
 	document.addEventListener('visibilitychange', onVisibilityChange);
 
 	function cleanup() {
+		if (stopped)
+			return;
 		stopped = true;
 		clearTimeout(timer);
 		observer.disconnect();
@@ -778,6 +789,29 @@ function mount(root, api) {
 			connModal.close();
 		if (deviceDrawer)
 			deviceDrawer.close();
+	}
+
+	var overlayHelpers = { icon: icon, guessIcon: guessDeviceIcon };
+	function openConnections(target) {
+		if (!connModal)
+			connModal = overlays.createConnectionsModal(root, api, overlayHelpers);
+		connModal.open(target);
+	}
+
+	function openDevice(item) {
+		if (!deviceDrawer) {
+			deviceDrawer = overlays.createDeviceDrawer(root, api, overlayHelpers, {
+				onViewConnections: openConnections,
+				onSaved: function() { schedule(80); },
+				onChange: function(mac) {
+					selectedMac = mac;
+					rowMap.forEach(function(entry, key) {
+						entry.tr.classList.toggle('is-selected', key === mac);
+					});
+				}
+			});
+		}
+		deviceDrawer.open(item);
 	}
 
 	function normalizeUpdatePayload(raw) {
@@ -804,46 +838,6 @@ function mount(root, api) {
 			release_url: /^https?:\/\//i.test(releaseUrl) ? releaseUrl : '',
 			install_cmd: installCmd
 		};
-	}
-
-	function copyText(text) {
-		var str = String(text || '');
-		if (!str)
-			return Promise.resolve(false);
-		function fallbackCopy() {
-			try {
-				var ta = document.createElement('textarea');
-				ta.value = str;
-				ta.setAttribute('readonly', '');
-				ta.style.position = 'fixed';
-				ta.style.top = '0';
-				ta.style.left = '-9999px';
-				ta.style.fontSize = '16px';
-				ta.style.opacity = '0';
-				document.body.appendChild(ta);
-				ta.focus({ preventScroll: true });
-				ta.select();
-				ta.setSelectionRange(0, str.length);
-				var ok = false;
-				try {
-					ok = document.execCommand('copy');
-				} catch (e) {
-					ok = false;
-				}
-				document.body.removeChild(ta);
-				return ok;
-			} catch (e) {
-				return false;
-			}
-		}
-		if (window.isSecureContext && navigator.clipboard && navigator.clipboard.writeText) {
-			return navigator.clipboard.writeText(str).then(function() {
-				return true;
-			}).catch(function() {
-				return fallbackCopy();
-			});
-		}
-		return Promise.resolve(fallbackCopy());
 	}
 
 	function selectElementText(node) {
@@ -873,6 +867,7 @@ function mount(root, api) {
 		closeBtn.type = 'button';
 		closeBtn.setAttribute('aria-label', '关闭');
 		closeBtn.appendChild(icon('close', 'mf-ico'));
+		var focus = overlays.dialogFocus(modal, closeBtn);
 		var head = add(el('div', 'mf-modal-head'), [
 			add(el('div', 'mf-modal-title-wrap'), [titleEl]),
 			closeBtn
@@ -910,6 +905,7 @@ function mount(root, api) {
 				return;
 			openState = false;
 			backdrop.classList.remove('is-open');
+			focus.leave();
 			setTimeout(function() {
 				if (!openState)
 					backdrop.style.display = 'none';
@@ -926,7 +922,7 @@ function mount(root, api) {
 			var txt = cmdCode.textContent || '';
 			if (!txt)
 				return;
-			copyText(txt).then(function(ok) {
+			core.copyText(txt).then(function(ok) {
 				if (ok) {
 					setText(copyCmdBtn, '已复制 ✓');
 				} else {
@@ -970,8 +966,9 @@ function mount(root, api) {
 				}
 				openState = true;
 				backdrop.style.display = 'flex';
+				focus.enter();
 				requestAnimationFrame(function() {
-					backdrop.classList.add('is-open');
+					backdrop.classList.toggle('is-open', openState);
 				});
 			},
 			close: close,
@@ -1079,8 +1076,11 @@ function mount(root, api) {
 		updatePill.style.display = 'none';
 		updatePill.title = '查看新版本更新说明';
 		updatePill.onclick = function() {
-			if (latestUpdateInfo && updateModal)
-				updateModal.open(latestUpdateInfo);
+			if (!latestUpdateInfo)
+				return;
+			if (!updateModal)
+				updateModal = createUpdateModal();
+			updateModal.open(latestUpdateInfo);
 		};
 		var topLeft = add(el('div', 'mf-top-left'), [modelEl, updatePill]);
 		var rebootBtn = button('重启路由器', async function() {
@@ -1149,15 +1149,11 @@ function mount(root, api) {
 			connPctEl
 		]);
 		add(connCard, [connHead, connValWrap, connBarWrap]);
-		connCard.onclick = function() {
-			if (connModal)
-				connModal.open('');
-		};
+		connCard.onclick = function() { openConnections(''); };
 		connCard.onkeydown = function(ev) {
 			if (ev.key === 'Enter' || ev.key === ' ') {
 				ev.preventDefault();
-				if (connModal)
-					connModal.open('');
+				openConnections('');
 			}
 		};
 
@@ -1452,28 +1448,6 @@ function mount(root, api) {
 
 		add(root, [top, statusEl, errorEl, metrics, rowMid, rowBottom, portsCard]);
 
-		var overlayHelpers = {
-			icon: icon,
-			guessIcon: guessDeviceIcon
-		};
-		updateModal = createUpdateModal();
-		connModal = overlays.createConnectionsModal(root, api, overlayHelpers);
-		deviceDrawer = overlays.createDeviceDrawer(root, api, overlayHelpers, {
-			onViewConnections: function(target) {
-				if (connModal)
-					connModal.open(target);
-			},
-			onSaved: function() {
-				schedule(80);
-			},
-			onChange: function(mac) {
-				selectedMac = mac;
-				rowMap.forEach(function(entry, key) {
-					entry.tr.classList.toggle('is-selected', key === selectedMac);
-				});
-			}
-		});
-
 		ui = {
 			modelEl: modelEl,
 			updatePill: updatePill,
@@ -1603,8 +1577,8 @@ function mount(root, api) {
 
 		tr.onclick = function() {
 			var found = allDeviceList.find(function(item) { return item.client.mac === mac; });
-			if (found && deviceDrawer)
-				deviceDrawer.open(found);
+			if (found)
+				openDevice(found);
 		};
 
 		return {
@@ -1628,7 +1602,6 @@ function mount(root, api) {
 	}
 
 	function updateDevicesTable(list, isOfflineTab, nowSec) {
-		latestDeviceList = list;
 		var tbody = ui.tableBody;
 		var limit = showAllDevices ? list.length : DEFAULT_VISIBLE_DEVICES;
 		var visible = list.slice(0, limit);
@@ -1682,10 +1655,12 @@ function mount(root, api) {
 				setText(entry.lastSeenTd, formatLastSeen(d.client.last_seen, nowSec));
 			} else {
 				var hist = d.history || [];
-				var rxHist = hist.map(function(pt) { return pt[0]; });
-				var txHist = hist.map(function(pt) { return pt[1]; });
-				entry.downSpark.replaceChildren(createSparkline(rxHist, 'var(--mf-down)'));
-				entry.upSpark.replaceChildren(createSparkline(txHist, 'var(--mf-up)'));
+				var historySignature = JSON.stringify(hist);
+				if (entry.historySignature !== historySignature) {
+					entry.historySignature = historySignature;
+					entry.downSpark.replaceChildren(createSparkline(hist.map(function(pt) { return pt[0]; }), 'var(--mf-down)'));
+					entry.upSpark.replaceChildren(createSparkline(hist.map(function(pt) { return pt[1]; }), 'var(--mf-up)'));
+				}
 				setText(entry.downText, core.rate(d.rx));
 				setText(entry.upText, core.rate(d.tx));
 			}
@@ -1778,6 +1753,10 @@ function mount(root, api) {
 	}
 
 	function updatePorts(ports, usbPorts) {
+		var signature = JSON.stringify([ports, usbPorts]);
+		if (signature === portsSignature)
+			return;
+		portsSignature = signature;
 		var ethList = ports || [];
 		var usbList = usbPorts || [];
 		var total = ethList.length + usbList.length;
@@ -1812,6 +1791,10 @@ function mount(root, api) {
 	}
 
 	function updateRadios(radios) {
+		var signature = JSON.stringify(radios || []);
+		if (signature === radiosSignature)
+			return;
+		radiosSignature = signature;
 		var list = radios || [];
 		if (!list.length) {
 			ui.wifiCard.style.display = 'none';
@@ -1842,17 +1825,18 @@ function mount(root, api) {
 
 	function ingestSamples(s) {
 		var wanDev = s.wan && s.wan.device;
-		if (lastWanDevice != null && wanDev != null && wanDev !== lastWanDevice)
+		var prev = s._previous || null;
+		if (prev && (prev.wanDevice !== wanDev || s.uptime < prev.uptime)) {
 			samples = [];
-		if (wanDev != null)
-			lastWanDevice = wanDev;
+			prev = null;
+			needHistory = true;
+		}
 
 		if (s.history && Array.isArray(s.history.wan)) {
 			samples = core.mergeHistory(samples, s.history.wan, s.time, 900);
 			needHistory = false;
 		}
 
-		var prev = s._previous || null;
 		var dt = prev ? s.uptime - prev.uptime : 0;
 		var rx = core.delta(s.counters && s.counters.rx, prev && prev.counters && prev.counters.rx, dt);
 		var tx = core.delta(s.counters && s.counters.tx, prev && prev.counters && prev.counters.tx, dt);
@@ -2027,7 +2011,7 @@ function mount(root, api) {
 				addrBtn.type = 'button';
 				addrBtn.title = '点击复制 IPv6 地址';
 				addrBtn.onclick = function() {
-					copyText(v6Primary).then(function(ok) {
+					core.copyText(v6Primary).then(function(ok) {
 						if (!ok) return;
 						var orig = v6Primary;
 						addrBtn.classList.add('is-copied');
@@ -2044,7 +2028,7 @@ function mount(root, api) {
 					prefBtn.type = 'button';
 					prefBtn.title = '点击复制 IPv6 PD 前缀';
 					prefBtn.onclick = function() {
-						copyText(v6Prefix).then(function(ok) {
+						core.copyText(v6Prefix).then(function(ok) {
 							if (!ok) return;
 							var origP = 'PD ' + v6Prefix;
 							prefBtn.classList.add('is-copied');
@@ -2238,39 +2222,49 @@ function mount(root, api) {
 
 	function schedule(ms) {
 		clearTimeout(timer);
-		if (!stopped)
-			timer = setTimeout(tick, ms);
+		if (stopped || document.hidden)
+			return;
+		if (busy) {
+			pendingDelay = pendingDelay == null ? ms : Math.min(pendingDelay, ms);
+			return;
+		}
+		timer = setTimeout(tick, ms);
 	}
 
 	async function tick() {
-		if (stopped || busy)
+		if (stopped || busy || document.hidden)
 			return;
-		if (document.hidden) {
-			schedule(5000);
-			return;
-		}
 		busy = true;
 		try {
 			var askHistory = needHistory;
 			var s = await api.snapshot(askHistory);
+			if (stopped || document.hidden)
+				return;
 			if (!s || !s.board || !s.wan)
 				throw Error('数据接口不可用');
 			errorText = '';
 			s._previous = last;
 			updateView(s);
-			last = Object.assign({}, s, { _previous: null, history: null });
-			lastTickTime = s.time || Math.floor(Date.now() / 1000);
-			first = false;
+			last = { uptime: s.uptime, counters: s.counters, cpu: s.cpu, wanDevice: s.wan.device };
+			lastTickTime = Math.floor(Date.now() / 1000);
+			consecutiveFailures = 0;
 		} catch (e) {
+			if (stopped || document.hidden)
+				return;
 			errorText = '数据更新失败：' + (e.message || e);
-			if (latest) {
-				updateView(latest);
+			consecutiveFailures = Math.min(consecutiveFailures + 1, 5);
+			if (ui) {
+				setText(ui.errorEl, errorText);
+				ui.errorEl.style.display = '';
 			} else {
 				root.replaceChildren(el('div', 'mf-notice warn', errorText));
 			}
 		} finally {
 			busy = false;
-			schedule(3000);
+			var backoff = Math.min(30000, 3000 * Math.pow(2, Math.max(0, consecutiveFailures - 1)));
+			var nextDelay = pendingDelay == null ? backoff : pendingDelay;
+			pendingDelay = null;
+			schedule(nextDelay);
 		}
 	}
 

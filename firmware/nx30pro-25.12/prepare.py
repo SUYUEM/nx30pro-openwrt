@@ -36,12 +36,20 @@ def prepare_factory_defaults(buildroot):
     update(system_view, {"o.datatype = 'hostname';": f'''o.datatype = "or(hostname,'{FACTORY_HOSTNAME}')";'''})
 
 
-def prepare_theme(source, packages, icon):
+def prepare_theme(source, packages, project):
     for name in ("luci-theme-maofan", "luci-app-maofan", "maofan-data"):
         shutil.copytree(source / "packages" / name, packages / name)
 
+    # Keep the dashboard, dialog behavior and conntrack API shared across LuCI versions.
+    dashboard = Path("luci-app-maofan/htdocs/luci-static/resources/maofan")
+    shared = [dashboard / asset for asset in ("core.js", "dashboard.js", "dashboard.css", "overlays.js")]
+    shared.extend(Path("maofan-data/root/usr/share/maofan") / asset for asset in ("connections.uc", "collector.uc"))
+    for asset in shared:
+        shutil.copyfile(project / "package" / asset, packages / asset)
+
     theme = packages / "luci-theme-maofan"
     assets = theme / "htdocs/luci-static/maofan"
+    icon = project / "package/luci-theme-maofan/htdocs/luci-static/maofan/nx-golden-dragon.png"
     shutil.copyfile(icon, assets / icon.name)
     (assets / "cat-logo.svg").unlink()
     templates = theme / "ucode/template/themes/maofan"
@@ -60,9 +68,9 @@ def prepare_theme(source, packages, icon):
     })
     update(theme / "Makefile", {"TITLE:=Maofan theme": "TITLE:=NX theme", "luci.themes.Maofan": "luci.themes.NX"})
     update(theme / "root/etc/uci-defaults/30-luci-theme-maofan", {"luci.themes.Maofan": "luci.themes.NX"})
-    update(packages / "luci-app-maofan/Makefile", {"TITLE:=Maofan app": "TITLE:=NX dashboard"})
+    update(packages / "luci-app-maofan/Makefile", {"TITLE:=Maofan app": "TITLE:=NX dashboard", "PKG_RELEASE:=1": "PKG_RELEASE:=2"})
     update(packages / "luci-app-maofan/root/usr/share/rpcd/acl.d/luci-app-maofan.json", {"Read Maofan dashboard": "Read NX dashboard"})
-    update(packages / "maofan-data/Makefile", {"TITLE:=MaoFan OpenWrt": "TITLE:=NX OpenWrt"})
+    update(packages / "maofan-data/Makefile", {"TITLE:=MaoFan OpenWrt": "TITLE:=NX OpenWrt", "PKG_RELEASE:=1": "PKG_RELEASE:=2"})
 
 
 def prepare_honk(feed, packages, overlay):
@@ -100,7 +108,6 @@ if __name__ == "__main__":
     project = overlay.parent.parent
     packages = buildroot / "package/nx30pro"
     packages.mkdir()
-    icon = project / "package/luci-theme-maofan/htdocs/luci-static/maofan/nx-golden-dragon.png"
     prepare_factory_defaults(buildroot)
-    prepare_theme(theme_source, packages, icon)
+    prepare_theme(theme_source, packages, project)
     prepare_honk(honk_feed, packages, overlay / "honk")

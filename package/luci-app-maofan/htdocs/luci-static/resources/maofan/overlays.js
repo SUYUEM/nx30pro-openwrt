@@ -94,35 +94,15 @@ function svgNode(tag, attrs) {
 }
 
 function copyText(text, triggerEl) {
-	if (!text)
-		return;
-	function showCopied() {
-		if (!triggerEl)
+	core.copyText(text).then(function(ok) {
+		if (!ok || !triggerEl)
 			return;
 		triggerEl.classList.add('is-copied');
 		clearTimeout(triggerEl._copyTimer);
 		triggerEl._copyTimer = setTimeout(function() {
 			triggerEl.classList.remove('is-copied');
 		}, 1400);
-	}
-	if (navigator.clipboard && navigator.clipboard.writeText) {
-		navigator.clipboard.writeText(text).then(showCopied, fallbackCopy);
-	} else {
-		fallbackCopy();
-	}
-	function fallbackCopy() {
-		var ta = document.createElement('textarea');
-		ta.value = text;
-		ta.style.position = 'fixed';
-		ta.style.opacity = '0';
-		document.body.appendChild(ta);
-		ta.select();
-		try {
-			document.execCommand('copy');
-			showCopied();
-		} catch (e) {}
-		ta.remove();
-	}
+	});
 }
 
 function formatLastSeenText(ts, nowSec) {
@@ -163,7 +143,7 @@ function formatStateLabel(entry) {
 		return { text: '已建立', cls: 'ok' };
 	if (s === 'ASSURED' || s === 'ACTIVE')
 		return { text: '活跃', cls: 'ok' };
-	if (s === 'TIME_WAIT' || s === 'CLOSE_WAIT' || s === 'FIN_WAIT' || s === 'LAST_ACK' || s === 'CLOSE')
+	if (s === 'TIME_WAIT' || s === 'CLOSE_WAIT' || s === 'FIN_WAIT' || s === 'LAST_ACK' || s === 'CLOSING' || s === 'CLOSE')
 		return { text: '等待关闭', cls: 'warn' };
 	if (s === 'SYN_SENT' || s === 'SYN_RECV')
 		return { text: '连接中', cls: 'info' };
@@ -180,6 +160,14 @@ function signalQuality(dbm) {
 	if (dbm >= -80)
 		return { bars: 2, text: '一般', cls: 'warn' };
 	return { bars: 1, text: '较弱', cls: 'danger' };
+}
+
+function formatEndpoint(ip, port) {
+	if (!ip)
+		return '—';
+	if (port == null)
+		return ip;
+	return (ip.indexOf(':') < 0 ? ip : '[' + ip + ']') + ':' + port;
 }
 
 function createSignalBarsSvg(bars, cls) {
@@ -414,8 +402,13 @@ function createConnectionsModal(hostRoot, api, helpers) {
 	var isOpen = false;
 	var paused = false;
 	var loading = false;
-	var timer = null;
+	var pending = false;
+	var revision = 0;
+	var pollTimer = null;
 	var searchTimer = null;
+	var rows = [];
+	var chipSignature = null;
+	var countNote = '';
 	var state = { ip: '', proto: 'all', status: 'all', q: '' };
 
 	var backdrop = el('div', 'mf-overlay-backdrop mf-modal-backdrop');
@@ -482,7 +475,7 @@ function createConnectionsModal(hostRoot, api, helpers) {
 		b.onclick = function() {
 			state.proto = item[0];
 			updateFilterButtons();
-			fetchData();
+			requestData();
 		};
 		protoBtns[item[0]] = b;
 		protoSeg.appendChild(b);
@@ -496,7 +489,7 @@ function createConnectionsModal(hostRoot, api, helpers) {
 		b.onclick = function() {
 			state.status = item[0];
 			updateFilterButtons();
-			fetchData();
+			requestData();
 		};
 		stateBtns[item[0]] = b;
 		stateSeg.appendChild(b);
@@ -505,10 +498,18 @@ function createConnectionsModal(hostRoot, api, helpers) {
 	var searchInput = el('input', 'mf-cm-search-input');
 	searchInput.type = 'search';
 	searchInput.placeholder = '搜索设备名、IP 或端口…';
+	searchInput.setAttribute('aria-label', searchInput.placeholder);
 	searchInput.oninput = function() {
-		state.q = searchInput.value.trim();
+		var q = searchInput.value.trim();
+		if (state.q === q)
+			return;
+		state.q = q;
+		revision++;
+		pending = false;
+		clearTimeout(pollTimer);
 		clearTimeout(searchTimer);
-		searchTimer = setTimeout(fetchData, 220);
+		setText(footerNote, '正在筛选连接…');
+		searchTimer = setTimeout(requestData, 220);
 	};
 	var searchBox = add(el('div', 'mf-cm-search'), [
 		helpers.icon('search', 'mf-cm-search-ico'),
@@ -530,6 +531,9 @@ function createConnectionsModal(hostRoot, api, helpers) {
 	});
 	table.appendChild(add(el('thead'), [theadRow]));
 	var tbody = el('tbody');
+	var emptyCell = el('td', 'mf-note', '当前筛选条件下没有活跃连接');
+	emptyCell.colSpan = 6;
+	var emptyRow = add(el('tr', 'mf-cm-empty-row'), [emptyCell]);
 	table.appendChild(tbody);
 	var tableWrap = add(el('div', 'mf-cm-table-wrap'), [table]);
 	tableWrap.tabIndex = 0;
@@ -548,31 +552,32 @@ function createConnectionsModal(hostRoot, api, helpers) {
 			el('span', '', paused ? '继续刷新' : '暂停刷新')
 		);
 		pauseBtn.classList.toggle('is-paused', paused);
+		pauseBtn.setAttribute('aria-pressed', String(paused));
 	}
 	updatePauseBtn();
 
 	function updateFilterButtons() {
-		Object.keys(protoBtns).forEach(function(k) {
-			protoBtns[k].classList.toggle('is-active', state.proto === k);
-		});
-		Object.keys(stateBtns).forEach(function(k) {
-			stateBtns[k].classList.toggle('is-active', state.status === k);
+		[[protoBtns, state.proto], [stateBtns, state.status]].forEach(function(group) {
+			Object.keys(group[0]).forEach(function(k) {
+				var active = k === group[1];
+				group[0][k].classList.toggle('is-active', active);
+				group[0][k].setAttribute('aria-pressed', String(active));
+			});
 		});
 	}
 
 	pauseBtn.onclick = function() {
 		paused = !paused;
 		updatePauseBtn();
-		if (paused) {
-			clearTimeout(timer);
-		} else {
-			fetchData();
-		}
+		if (countNote)
+			updateFooter();
+		if (paused)
+			clearTimeout(pollTimer);
+		else
+			requestData();
 	};
 
-	refreshBtn.onclick = function() {
-		fetchData();
-	};
+	refreshBtn.onclick = requestData;
 
 	closeBtn.onclick = close;
 	backdrop.onclick = function(ev) {
@@ -600,10 +605,26 @@ function createConnectionsModal(hostRoot, api, helpers) {
 		poolFill.style.width = Math.max(pct > 0 ? 2 : 0, pct).toFixed(1) + '%';
 		setText(poolBox.sub, total.toLocaleString() + ' / ' + max.toLocaleString());
 
-		// Render device chips
+		renderChips(total, (data.devices || []).slice(0, 14));
+		var entries = data.entries || [];
+		renderRows(entries);
+		countNote = data.matched > entries.length
+			? ('匹配 ' + data.matched + ' 条，显示前 ' + entries.length + ' 条')
+			: ('共显示 ' + entries.length + ' 条匹配连接');
+		updateFooter();
+	}
+
+	function renderChips(total, devices) {
+		var signature = JSON.stringify([state.ip, total, devices]);
+		if (signature === chipSignature)
+			return;
+		chipSignature = signature;
+		var focused = devChipsWrap.contains(document.activeElement) && document.activeElement.dataset.device;
 		var chips = [];
 		var allChip = el('button', 'mf-cm-chip' + (!state.ip ? ' is-active' : ''));
 		allChip.type = 'button';
+		allChip.dataset.device = '';
+		allChip.setAttribute('aria-pressed', String(!state.ip));
 		add(allChip, [
 			helpers.icon('devices', 'mf-cm-chip-ico'),
 			el('span', 'mf-cm-chip-name', '全部设备'),
@@ -611,13 +632,12 @@ function createConnectionsModal(hostRoot, api, helpers) {
 		]);
 		allChip.onclick = function() {
 			state.ip = '';
-			fetchData();
+			requestData();
 		};
 		chips.push(allChip);
 
-		var devices = data.devices || [];
 		var maxDevCnt = devices.length ? Math.max(1, devices[0].count) : 1;
-		devices.slice(0, 14).forEach(function(d) {
+		devices.forEach(function(d) {
 			var targetKey = d.is_router ? '__router__' : (d.mac || d.ip);
 			var active = state.ip && (
 				state.ip === targetKey ||
@@ -626,6 +646,8 @@ function createConnectionsModal(hostRoot, api, helpers) {
 			);
 			var chip = el('button', 'mf-cm-chip' + (active ? ' is-active' : ''));
 			chip.type = 'button';
+			chip.dataset.device = targetKey;
+			chip.setAttribute('aria-pressed', String(!!active));
 			chip.title = d.name + ' (' + d.ip + ') · TCP ' + d.tcp + ' / UDP ' + d.udp;
 			var icName = d.icon || (d.is_router ? 'router' : helpers.guessIcon(d.name));
 			var barFill = el('span', 'mf-cm-chip-bar-fill');
@@ -640,64 +662,85 @@ function createConnectionsModal(hostRoot, api, helpers) {
 			]);
 			chip.onclick = function() {
 				state.ip = active ? '' : targetKey;
-				fetchData();
+				requestData();
 			};
 			chips.push(chip);
 		});
 		devChipsWrap.replaceChildren.apply(devChipsWrap, chips);
-
-		// Render connection rows
-		var entries = data.entries || [];
-		if (!entries.length) {
-			var emptyRow = el('tr', 'mf-cm-empty-row');
-			var td = el('td', 'mf-note', '当前筛选条件下没有活跃连接');
-			td.colSpan = 6;
-			emptyRow.appendChild(td);
-			tbody.replaceChildren(emptyRow);
-		} else {
-			var rows = entries.map(function(e) {
-				var tr = el('tr');
-				var protoCls = e.proto === 'tcp' ? 'info' : (e.proto === 'udp' ? 'ok' : 'muted');
-				var protoTd = add(el('td'), [el('span', 'mf-badge-sm ' + protoCls, String(e.proto || '').toUpperCase())]);
-
-				var srcAddr = e.src_ip + (e.src_port != null ? (':' + e.src_port) : '');
-				var src = add(el('div', 'mf-cm-src'), [
-					el('strong', 'mf-cm-dev', e.device_name || e.src_ip),
-					el('span', 'mf-cm-addr', srcAddr)
-				]);
-				var srcTd = add(el('td'), [src]);
-
-				var dstAddr = e.dst_ip + (e.dst_port != null ? (':' + e.dst_port) : '');
-				var dstChildren = [el('span', 'mf-cm-addr-main', dstAddr)];
-				if (e.service)
-					dstChildren.push(el('span', 'mf-svc-tag', e.service));
-				var dstTd = add(el('td', 'mf-cm-dst'), dstChildren);
-
-				var st = formatStateLabel(e);
-				var stateTd = add(el('td'), [el('span', 'mf-badge-sm ' + st.cls, st.text)]);
-
-				var timeoutTd = el('td', 'is-right mf-cm-mono', e.timeout + 's');
-				var bytesTd = el('td', 'is-right mf-cm-mono', e.bytes > 0 ? core.bytes(e.bytes) : '—');
-
-				add(tr, [protoTd, srcTd, dstTd, stateTd, timeoutTd, bytesTd]);
-				return tr;
-			});
-			tbody.replaceChildren.apply(tbody, rows);
+		if (typeof focused === 'string') {
+			var focusedChip = chips.find(function(chip) { return chip.dataset.device === focused; });
+			(focusedChip || allChip).focus({ preventScroll: true });
 		}
+	}
 
-		var statusNote = paused ? '已暂停自动刷新' : '每 3 秒自动刷新';
-		var countNote = data.matched > entries.length
-			? ('匹配 ' + data.matched + ' 条，显示前 ' + entries.length + ' 条')
-			: ('共显示 ' + entries.length + ' 条匹配连接');
-		setText(footerNote, statusNote + ' · ' + countNote);
+	function createRow() {
+		var proto = el('span');
+		var device = el('strong', 'mf-cm-dev');
+		var source = el('span', 'mf-cm-addr');
+		var destination = el('span', 'mf-cm-addr-main');
+		var service = el('span', 'mf-svc-tag');
+		var status = el('span');
+		var timeout = el('td', 'is-right mf-cm-mono');
+		var bytes = el('td', 'is-right mf-cm-mono');
+		var tr = add(el('tr'), [add(el('td'), [proto]),
+			add(el('td'), [add(el('div', 'mf-cm-src'), [device, source])]),
+			add(el('td', 'mf-cm-dst'), [destination, service]),
+			add(el('td'), [status]), timeout, bytes]);
+		tbody.appendChild(tr);
+		return { tr: tr, proto: proto, device: device, source: source, destination: destination,
+			service: service, status: status, timeout: timeout, bytes: bytes };
+	}
+
+	function renderRows(entries) {
+		while (rows.length > entries.length)
+			rows.pop().tr.remove();
+		if (!entries.length) {
+			if (!emptyRow.parentNode)
+				tbody.appendChild(emptyRow);
+			return;
+		}
+		emptyRow.remove();
+		entries.forEach(function(e, index) {
+			var row = rows[index] || (rows[index] = createRow());
+			var proto = 'mf-badge-sm ' + (e.proto === 'tcp' ? 'info' : (e.proto === 'udp' ? 'ok' : 'muted'));
+			var stateLabel = formatStateLabel(e);
+			var status = 'mf-badge-sm ' + stateLabel.cls;
+			if (row.proto.className !== proto)
+				row.proto.className = proto;
+			if (row.status.className !== status)
+				row.status.className = status;
+			setText(row.proto, String(e.proto || '').toUpperCase());
+			setText(row.device, e.device_name || e.src_ip);
+			setText(row.source, formatEndpoint(e.src_ip, e.src_port));
+			setText(row.destination, formatEndpoint(e.dst_ip, e.dst_port));
+			row.service.style.display = e.service ? '' : 'none';
+			setText(row.service, e.service || '');
+			setText(row.status, stateLabel.text);
+			setText(row.timeout, e.timeout + 's');
+			setText(row.bytes, e.bytes > 0 ? core.bytes(e.bytes) : '—');
+		});
+	}
+
+	function updateFooter() {
+		setText(footerNote, (paused ? '已暂停自动刷新' : '每 3 秒自动刷新') + ' · ' + countNote);
+	}
+
+	function requestData() {
+		clearTimeout(pollTimer);
+		clearTimeout(searchTimer);
+		searchTimer = null;
+		revision++;
+		pending = true;
+		fetchData();
 	}
 
 	async function fetchData() {
-		if (!isOpen || loading)
+		if (!isOpen || loading || !pending || document.hidden)
 			return;
+		var requestedRevision = revision;
+		pending = false;
 		loading = true;
 		refreshBtn.classList.add('is-spinning');
-		clearTimeout(timer);
 		try {
 			var res = await api.connections({
 				ip: state.ip,
@@ -706,16 +749,35 @@ function createConnectionsModal(hostRoot, api, helpers) {
 				q: state.q,
 				limit: 200
 			});
-			if (isOpen && res && res.summary)
+			if (isOpen && requestedRevision === revision) {
+				if (!res || !res.summary || res.available === false)
+					throw Error('连接跟踪数据暂不可用');
 				renderData(res);
+			}
 		} catch (e) {
-			if (isOpen)
+			if (isOpen && requestedRevision === revision) {
+				countNote = '';
 				setText(footerNote, '读取连接失败：' + (e.message || e));
+			}
 		} finally {
 			loading = false;
 			refreshBtn.classList.remove('is-spinning');
-			if (isOpen && !paused)
-				timer = setTimeout(fetchData, 3000);
+			if (pending)
+				fetchData();
+			else if (isOpen && !paused && !document.hidden && !searchTimer)
+				pollTimer = setTimeout(requestData, 3000);
+		}
+	}
+
+	function onVisibilityChange() {
+		if (document.hidden) {
+			pending = pending || !!searchTimer || loading;
+			revision++;
+			clearTimeout(pollTimer);
+			clearTimeout(searchTimer);
+			searchTimer = null;
+		} else if (pending || !paused) {
+			requestData();
 		}
 	}
 
@@ -725,29 +787,53 @@ function createConnectionsModal(hostRoot, api, helpers) {
 		state.status = 'all';
 		state.q = '';
 		searchInput.value = '';
+		countNote = '';
+		setText(footerNote, '正在读取实时连接…');
+		clearResults();
 		paused = false;
 		updatePauseBtn();
 		updateFilterButtons();
 		isOpen = true;
+		document.addEventListener('visibilitychange', onVisibilityChange);
 		backdrop.style.display = 'flex';
 		focus.enter();
 		requestAnimationFrame(function() {
-			backdrop.classList.add('is-open');
+			backdrop.classList.toggle('is-open', isOpen);
 		});
-		fetchData();
+		requestData();
 	}
 
 	function close() {
 		if (!isOpen)
 			return;
 		isOpen = false;
-		clearTimeout(timer);
+		pending = false;
+		revision++;
+		document.removeEventListener('visibilitychange', onVisibilityChange);
+		clearTimeout(pollTimer);
+		clearTimeout(searchTimer);
+		searchTimer = null;
 		backdrop.classList.remove('is-open');
 		focus.leave();
 		setTimeout(function() {
-			if (!isOpen)
+			if (!isOpen) {
 				backdrop.style.display = 'none';
+				clearResults();
+			}
 		}, 180);
+	}
+
+	function clearResults() {
+		rows.length = 0;
+		tbody.replaceChildren();
+		devChipsWrap.replaceChildren();
+		chipSignature = null;
+		setText(totalPill, '共 — 条');
+		[tcpBox, udpBox, otherBox, poolBox].forEach(function(box) {
+			setText(box.val, '—');
+			setText(box.sub, '');
+		});
+		poolFill.style.width = '0%';
 	}
 
 	return {
@@ -765,10 +851,11 @@ function createDeviceDrawer(hostRoot, api, helpers, callbacks) {
 	var currentMac = null;
 	var currentData = null;
 	var editOpen = false;
+	var editRevision = 0;
 	var selectedIcon = 'auto';
 	var saving = false;
 	var staticOpen = false;
-	var staticLoading = false;
+	var staticRevision = 0;
 	var staticSaving = false;
 	var staticInfo = null;
 	var chartMode = 'realtime'; // 'realtime' | 'daily'
@@ -1129,6 +1216,7 @@ function createDeviceDrawer(hostRoot, api, helpers, callbacks) {
 	}
 
 	function toggleEdit(show) {
+		var revision = ++editRevision;
 		editOpen = !!show;
 		if (editOpen && staticOpen)
 			toggleStaticPanel(false);
@@ -1141,7 +1229,10 @@ function createDeviceDrawer(hostRoot, api, helpers, callbacks) {
 			editNameInput.placeholder = '输入名称（留空恢复：' + (c.hostname || c.mac) + '）';
 			selectedIcon = c.icon || 'auto';
 			updateIconPickerSelection();
-			setTimeout(function() { editNameInput.focus(); }, 50);
+			setTimeout(function() {
+				if (editOpen && revision === editRevision)
+					editNameInput.focus();
+			}, 50);
 		}
 	}
 
@@ -1182,10 +1273,8 @@ function createDeviceDrawer(hostRoot, api, helpers, callbacks) {
 
 		var defaultIp = b.ip || (looksLikeIpv4(c.ip) ? c.ip : '');
 		staticIpInput.value = defaultIp;
-		if (info && info.lan_ip) {
-			var prefix = info.lan_ip.split('.').slice(0, 3).join('.');
-			staticIpInput.placeholder = '例如 ' + prefix + '.100';
-		}
+		var prefix = info && info.lan_ip ? info.lan_ip.split('.').slice(0, 3).join('.') : '192.168.1';
+		staticIpInput.placeholder = '例如 ' + prefix + '.100';
 
 		var defaultName = b.name || (c.name && !looksLikeMac(c.name) ? c.name : '') || (c.hostname && !looksLikeMac(c.hostname) ? c.hostname : '');
 		staticNameInput.value = defaultName;
@@ -1225,17 +1314,16 @@ function createDeviceDrawer(hostRoot, api, helpers, callbacks) {
 	}
 
 	async function loadStaticIpInfo() {
-		if (!currentData || staticLoading)
+		if (!currentData)
 			return;
-		var targetMac = currentData.client.mac;
-		staticLoading = true;
+		var revision = staticRevision;
 		staticLoadingEl.style.display = '';
 		staticFormBody.style.display = 'none';
 		staticActions.style.display = 'none';
 		showStaticMsg('');
 		try {
-			var info = await api.staticIpGet(targetMac);
-			if (!staticOpen || !currentData || currentData.client.mac !== targetMac)
+			var info = await api.staticIpGet(currentData.client.mac);
+			if (revision !== staticRevision)
 				return;
 			if (!info || !info.ok)
 				throw Error((info && info.error) || '读取静态 IP 配置失败');
@@ -1244,20 +1332,20 @@ function createDeviceDrawer(hostRoot, api, helpers, callbacks) {
 			staticFormBody.style.display = '';
 			staticActions.style.display = '';
 			setTimeout(function() {
-				if (staticOpen)
+				if (revision === staticRevision)
 					staticIpPanel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 			}, 40);
 		} catch (e) {
+			if (revision !== staticRevision)
+				return;
 			staticLoadingEl.style.display = 'none';
-			staticFormBody.style.display = 'none';
-			staticActions.style.display = 'none';
 			showStaticMsg('读取失败：' + (e.message || e), 'err');
-		} finally {
-			staticLoading = false;
 		}
 	}
 
 	function toggleStaticPanel(show) {
+		staticRevision++;
+		staticInfo = null;
 		staticOpen = !!show;
 		if (staticOpen && editOpen)
 			toggleEdit(false);
@@ -1269,8 +1357,10 @@ function createDeviceDrawer(hostRoot, api, helpers, callbacks) {
 	}
 
 	async function saveStaticIp(action) {
-		if (!currentData || staticSaving)
+		if (!staticOpen || !currentData || !staticInfo || staticSaving)
 			return;
+		var revision = staticRevision;
+		var mac = currentData.client.mac;
 		var isDelete = action === 'delete';
 		var ipVal = staticIpInput.value.trim();
 		if (!isDelete && !looksLikeIpv4(ipVal)) {
@@ -1296,7 +1386,7 @@ function createDeviceDrawer(hostRoot, api, helpers, callbacks) {
 		showStaticMsg('');
 		try {
 			var res = await api.staticIpSave({
-				mac: currentData.client.mac,
+				mac: mac,
 				action: isDelete ? 'delete' : 'save',
 				ip: ipVal,
 				name: staticNameInput.value.trim(),
@@ -1306,14 +1396,20 @@ function createDeviceDrawer(hostRoot, api, helpers, callbacks) {
 			});
 			if (!res || !res.ok)
 				throw Error((res && res.error) || '保存失败');
-			var fresh = await api.staticIpGet(currentData.client.mac);
-			if (fresh && fresh.ok)
-				applyStaticInfo(fresh);
-			showStaticMsg(res.message || (isDelete ? '已取消静态绑定' : '静态 IP 配置已生效'), 'ok');
 			if (callbacks && callbacks.onSaved)
 				callbacks.onSaved();
+			if (revision !== staticRevision)
+				return;
+			var message = res.message || (isDelete ? '已取消静态绑定' : '静态 IP 配置已生效');
+			var fresh = await Promise.resolve().then(function() { return api.staticIpGet(mac); }).catch(function() { return null; });
+			if (revision !== staticRevision)
+				return;
+			if (fresh && fresh.ok)
+				applyStaticInfo(fresh);
+			showStaticMsg(fresh && fresh.ok ? message : message + '。请重新打开表单以查看最新配置。', 'ok');
 		} catch (e) {
-			showStaticMsg((isDelete ? '解绑失败：' : '保存失败：') + (e.message || e), 'err');
+			if (revision === staticRevision)
+				showStaticMsg((isDelete ? '解绑失败：' : '保存失败：') + (e.message || e), 'err');
 		} finally {
 			staticSaving = false;
 			saveStaticBtn.disabled = false;
@@ -1334,8 +1430,9 @@ function createDeviceDrawer(hostRoot, api, helpers, callbacks) {
 	});
 
 	async function saveDeviceCustomization() {
-		if (!currentData || saving)
+		if (!editOpen || !currentData || saving)
 			return;
+		var revision = editRevision;
 		saving = true;
 		saveEditBtn.disabled = true;
 		saveEditBtn.textContent = '保存中…';
@@ -1348,12 +1445,15 @@ function createDeviceDrawer(hostRoot, api, helpers, callbacks) {
 			);
 			if (!res || !res.ok)
 				throw Error((res && res.error) || '保存失败');
-			toggleEdit(false);
+			if (revision === editRevision)
+				toggleEdit(false);
 			if (callbacks && callbacks.onSaved)
 				callbacks.onSaved();
 		} catch (e) {
-			setText(editErrorEl, '保存失败：' + (e.message || e));
-			editErrorEl.style.display = '';
+			if (revision === editRevision) {
+				setText(editErrorEl, '保存失败：' + (e.message || e));
+				editErrorEl.style.display = '';
+			}
 		} finally {
 			saving = false;
 			saveEditBtn.disabled = false;
@@ -1548,7 +1648,6 @@ function createDeviceDrawer(hostRoot, api, helpers, callbacks) {
 	function open(item) {
 		currentMac = item.client.mac;
 		lastDailySig = null;
-		staticInfo = null;
 		toggleEdit(false);
 		toggleStaticPanel(false);
 		render(item);
@@ -1556,7 +1655,7 @@ function createDeviceDrawer(hostRoot, api, helpers, callbacks) {
 		backdrop.style.display = 'flex';
 		focus.enter();
 		requestAnimationFrame(function() {
-			backdrop.classList.add('is-open');
+			backdrop.classList.toggle('is-open', isOpen);
 		});
 		if (callbacks && callbacks.onChange)
 			callbacks.onChange(currentMac);
@@ -1575,7 +1674,7 @@ function createDeviceDrawer(hostRoot, api, helpers, callbacks) {
 			return;
 		isOpen = false;
 		currentMac = null;
-		staticInfo = null;
+		currentData = null;
 		toggleEdit(false);
 		toggleStaticPanel(false);
 		backdrop.classList.remove('is-open');
@@ -1599,6 +1698,7 @@ function createDeviceDrawer(hostRoot, api, helpers, callbacks) {
 
 return baseclass.extend({
 	EXTRA_ICONS: EXTRA_ICONS,
+	dialogFocus: dialogFocus,
 	createConnectionsModal: createConnectionsModal,
 	createDeviceDrawer: createDeviceDrawer
 });

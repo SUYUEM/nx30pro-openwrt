@@ -45,7 +45,7 @@ function ipStatus(wan, nat, now) {
 
 function delta(now, before, seconds, maxWindow) {
 	var limit = maxWindow == null ? 35 : maxWindow;
-	if (!Number.isFinite(now) || !Number.isFinite(before) || seconds <= 0 || seconds > limit || now < before)
+	if (!Number.isFinite(now) || !Number.isFinite(before) || !Number.isFinite(seconds) || seconds <= 0 || seconds > limit || now < before)
 		return null;
 	return (now - before) / seconds;
 }
@@ -160,6 +160,34 @@ function compareVersion(a, b) {
 	return 0;
 }
 
+async function copyText(text) {
+	if (!text)
+		return false;
+	if (window.isSecureContext && navigator.clipboard && navigator.clipboard.writeText) {
+		try {
+			await navigator.clipboard.writeText(text);
+			return true;
+		} catch (e) {}
+	}
+	var previous = document.activeElement;
+	var input = document.createElement('textarea');
+	input.value = text;
+	input.readOnly = true;
+	input.style.cssText = 'position:fixed;top:0;left:-9999px;opacity:0;font-size:16px';
+	document.body.appendChild(input);
+	try {
+		input.focus({ preventScroll: true });
+		input.select();
+		return document.execCommand('copy');
+	} catch (e) {
+		return false;
+	} finally {
+		input.remove();
+		if (previous && previous.isConnected)
+			previous.focus({ preventScroll: true });
+	}
+}
+
 return baseclass.extend({
 	public4: public4,
 	ipStatus: ipStatus,
@@ -169,5 +197,6 @@ return baseclass.extend({
 	rateParts: rateParts,
 	rate: rate,
 	bytes: bytes,
-	compareVersion: compareVersion
+	compareVersion: compareVersion,
+	copyText: copyText
 });

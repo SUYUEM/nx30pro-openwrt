@@ -19,7 +19,7 @@ on:
 
 concurrency:
   group: nx30pro-21.02-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: write
