@@ -12,9 +12,14 @@ on:
       - main
     paths-ignore:
       - README.md
+      - .github/workflows/build-nx30pro.yml
       - .github/workflows/build-nx30pro-25.12.yml
       - configs/mt7981-nx30pro-25.12.config
       - firmware/nx30pro-25.12/**
+
+concurrency:
+  group: nx30pro-21.02-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: write
@@ -124,12 +129,19 @@ jobs:
       id: organize
       if: steps.compile.outputs.status == 'success' && !cancelled()
       run: |
-        mkdir -p $GITHUB_WORKSPACE/firmware_output
-        find bin/targets/ -type f -name "*h3c_nx30pro*" -exec cp -f {} $GITHUB_WORKSPACE/firmware_output/ \;
-        find bin/targets/ -type f -name "*.buildinfo" -exec cp -f {} $GITHUB_WORKSPACE/firmware_output/ \;
-        echo "FIRMWARE=$GITHUB_WORKSPACE/firmware_output" >> $GITHUB_ENV
-        echo "status=success" >> $GITHUB_OUTPUT
-        ls -lh $GITHUB_WORKSPACE/firmware_output/
+        output="$GITHUB_WORKSPACE/firmware_output"
+        mkdir -p "$output"
+        find bin/targets/ -type f -name '*h3c_nx30pro*' -exec cp -f {} "$output/" \;
+        find bin/targets/ -type f -name '*.buildinfo' -exec cp -f {} "$output/" \;
+        for image in factory sysupgrade; do
+          if ! compgen -G "$output/*h3c_nx30pro-squashfs-$image.bin" > /dev/null; then
+            echo "::error::Missing NX30 Pro 21.02 $image image"
+            exit 1
+          fi
+        done
+        echo "FIRMWARE=$output" >> "$GITHUB_ENV"
+        echo "status=success" >> "$GITHUB_OUTPUT"
+        ls -lh "$output/"
 
     - name: Upload firmware to artifact
       uses: actions/upload-artifact@v4
@@ -142,13 +154,14 @@ jobs:
       id: tag
       if: steps.organize.outputs.status == 'success' && env.UPLOAD_RELEASE == 'true' && !cancelled()
       run: |
-        echo "release_tag=NX30Pro-ImmortalWrt-Pure-$(date +"%Y.%m.%d-%H%M")" >> $GITHUB_OUTPUT
+        short_commit=${GITHUB_SHA:0:12}
+        printf 'release_tag=NX30Pro-ImmortalWrt-21.02-%s\nshort_commit=%s\n' "$short_commit" "$short_commit" >> "$GITHUB_OUTPUT"
         touch release.txt
         echo "### H3C Magic NX30 Pro ImmortalWrt 21.02 固件" >> release.txt
         echo "- 上游: [hanwckf/immortalwrt-mt798x]($UPSTREAM_URL/tree/$UPSTREAM_BRANCH)" >> release.txt
         echo "- 构建提交: [$GITHUB_SHA]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA)" >> release.txt
-        echo "- 主题: 沿用默认主题，可在 LuCI 设置中切换到 NX" >> release.txt
-        echo "- NX 仪表盘: 家庭网络状态、设备流量与实时连接明细" >> release.txt
+        echo "- 后台: 默认使用 NX 主题，登录后进入主页仪表盘" >> release.txt
+        echo "- 主页: 家庭网络状态、设备流量与实时连接明细" >> release.txt
         echo "- 无线驱动: 上游 MediaTek MTWiFi 驱动与 mtwifi-cfg" >> release.txt
         echo "- 硬件加速: MediaTek 双 PPE 硬件 NAT" >> release.txt
         echo "- 硬件流控: 联发科硬件 QoS (luci-app-eqos-mtk)" >> release.txt
@@ -164,6 +177,7 @@ jobs:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       with:
         tag_name: ${{ steps.tag.outputs.release_tag }}
-        name: H3C Magic NX30 Pro · ImmortalWrt 21.02 · ${{ steps.tag.outputs.release_tag }}
+        target_commitish: ${{ github.sha }}
+        name: H3C Magic NX30 Pro · ImmortalWrt 21.02 · ${{ steps.tag.outputs.short_commit }}
         body_path: release.txt
         files: ${{ env.FIRMWARE }}/*

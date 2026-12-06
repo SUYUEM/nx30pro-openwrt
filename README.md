@@ -19,7 +19,7 @@ NX 主题和仪表盘沿用 MaoFan 的新版 ucode 实现。在 LuCI 的 **系�
 
 打开 **Build NX30 Pro 25.12 (64 MiB UBI)**，从成功运行的 **Artifacts** 下载镜像和 SHA-256 校验文件。构建会核对必装包、Honk 所需的 BTF、TCX 和 cgroup BPF，并要求工厂 UBI 镜像在 **52 MiB 以内**，为 64 MiB 分区留出余量。 [25.12 GitHub Actions](https://github.com/SUYUEM/nx30pro-openwrt/actions/workflows/build-nx30pro-25.12.yml)
 
-下载前请核对版本和文件名。Releases 中标签以 `NX30Pro-ImmortalWrt-Pure-` 开头的镜像属于 21.02。25.12 镜像的文件名包含 `h3c_magic-nx30-pro-mtkuboot`。
+下载前请核对版本和文件名。Releases 中标签以 `NX30Pro-ImmortalWrt-21.02-` 或旧前缀 `NX30Pro-ImmortalWrt-Pure-` 开头的镜像属于 21.02。25.12 镜像的文件名包含 `h3c_magic-nx30-pro-mtkuboot`。
 
 | 镜像 | 使用场景 |
 | --- | --- |
@@ -40,7 +40,7 @@ NX 主题和仪表盘沿用 MaoFan 的新版 ucode 实现。在 LuCI 的 **系�
 
 ## 21.02 旧版
 
-旧版基于 `hanwckf/immortalwrt-mt798x` 的 `openwrt-21.02` 分支，使用 Linux 5.4 和 Lua LuCI 模板，仍提供原厂 MTWiFi、硬件加速与 NX 主题。21.02 构建产物使用 `*h3c_nx30pro-squashfs-factory.bin` 和 `*h3c_nx30pro-squashfs-sysupgrade.bin`，默认管理地址为 `http://192.168.1.1`，用户为 `root`，首次登录密码为空。 [21.02 云端构建](https://github.com/SUYUEM/nx30pro-openwrt/actions/workflows/build-nx30pro.yml) · [21.02 固件发布](https://github.com/SUYUEM/nx30pro-openwrt/releases)
+旧版基于 `hanwckf/immortalwrt-mt798x` 的 `openwrt-21.02` 分支，使用 Linux 5.4 和 Lua LuCI 模板，提供原厂 MTWiFi、硬件加速与默认 NX 界面。通过管理入口登录后直接进入 **主页** 仪表盘，其他管理页面沿用相同的界面风格。同一代码提交的 21.02 构建复用一个发布标签。21.02 构建产物使用 `*h3c_nx30pro-squashfs-factory.bin` 和 `*h3c_nx30pro-squashfs-sysupgrade.bin`，默认管理地址为 `http://192.168.1.1`，用户为 `root`，首次登录密码为空。 [21.02 云端构建](https://github.com/SUYUEM/nx30pro-openwrt/actions/workflows/build-nx30pro.yml) · [21.02 固件发布](https://github.com/SUYUEM/nx30pro-openwrt/releases)
 
 旧版采集与 RPC 使用从 OpenWrt 23.05 回移植的 ucode 运行时，关闭了仪表盘在线更新提示。旧版可在 Linux 或 WSL2 中运行 `bash ./build-local.sh`，输出位于 `bin/targets/mediatek/mt7981/`。 [21.02 上游说明](README.upstream.md) · [许可证](COPYING)
 

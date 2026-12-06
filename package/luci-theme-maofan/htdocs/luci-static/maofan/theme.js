@@ -2,7 +2,7 @@
 	'use strict';
 
 	// Clear stale LuCI sessionStorage menu cache when theme version changes
-	var THEME_VER = '1.0.0';
+	var THEME_VER = '1.0.0-nx2';
 	try {
 		if (localStorage.getItem('maofan-menu-ver') !== THEME_VER) {
 			sessionStorage.removeItem('luci-session-store');
@@ -125,6 +125,7 @@
 
 	if (!nav)
 		return;
+	var currentPath = new URL(document.body.dataset.nxPageUrl || location.href, location.href).pathname.replace(/\/+$/, '');
 
 	var icons = {
 		home: 'M3 10l9-7 9 7M5 9v12h14V9M9 21v-7h6v7',
@@ -189,6 +190,17 @@
 		}[label]) || identify(a);
 	}
 
+	function currentLocation(a) {
+		var href = a.getAttribute('href');
+		if (!href || href === '#')
+			return;
+		var target = new URL(href, location.href).pathname.replace(/\/+$/, '');
+		if (target === currentPath)
+			return 'page';
+		if (target && currentPath.indexOf(target + '/') === 0)
+			return 'location';
+	}
+
 	function decorate() {
 		Array.from(nav.querySelectorAll('li')).forEach(function(li, index) {
 			var a = direct(li, 'A');
@@ -217,25 +229,15 @@
 				arrow.textContent = '›';
 				arrow.setAttribute('aria-hidden', 'true');
 				a.appendChild(arrow);
-				var current = Array.from(list.querySelectorAll('a[href]')).some(function(child) {
-					try {
-						return new URL(child.href).pathname === location.pathname;
-					} catch (e) {
-						return false;
-					}
-				});
+				var current = Array.from(list.querySelectorAll('a[href]')).some(currentLocation);
 				li.classList.toggle('mf-open', current);
 				a.setAttribute('aria-expanded', String(current));
 			} else {
-				try {
-					var targetPath = new URL(a.href).pathname.replace(/\/+$/, '');
-					var curPath = location.pathname.replace(/\/+$/, '');
-					var isHomeRoot = /\/dashboard$/.test(targetPath) && (curPath === '' || /\/cgi-bin\/luci(\/admin)?$/.test(curPath));
-					if (targetPath === curPath || isHomeRoot) {
-						li.classList.add('mf-current');
-						a.setAttribute('aria-current', 'page');
-					}
-				} catch (e) {}
+				var currentType = currentLocation(a);
+				if (currentType) {
+					li.classList.add('mf-current');
+					a.setAttribute('aria-current', currentType);
+				}
 			}
 		});
 	}
@@ -277,7 +279,7 @@
 		a.setAttribute('aria-expanded', String(open));
 	}, true);
 
-	nav.addEventListener('keydown', function(event) {
+	nav.parentElement.addEventListener('keydown', function(event) {
 		if (event.key === ' ' && event.target.getAttribute('role') === 'button') {
 			event.preventDefault();
 			event.target.click();
@@ -291,6 +293,10 @@
 					trigger.setAttribute('aria-expanded', 'false');
 					trigger.focus();
 				}
+			} else if (mobile && nav.classList.contains('mf-mobile-open')) {
+				nav.classList.remove('mf-mobile-open');
+				mobile.setAttribute('aria-expanded', 'false');
+				mobile.focus();
 			}
 		}
 	});

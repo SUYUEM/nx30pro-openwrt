@@ -4,4 +4,12 @@ uci -q set luci.themes.NX=/luci-static/maofan || exit 1
 if [ "$(uci -q get luci.themes.Maofan)" = /luci-static/maofan ]; then
 	uci -q delete luci.themes.Maofan || exit 1
 fi
+if [ "$(uci -q get luci.main.nx_theme_initialized)" != 1 ]; then
+	case "$(uci -q get luci.main.mediaurlbase)" in
+		''|/luci-static/bootstrap|/luci-static/argon|/luci-static/material)
+			uci -q set luci.main.mediaurlbase=/luci-static/maofan || exit 1
+			;;
+	esac
+	uci -q set luci.main.nx_theme_initialized=1 || exit 1
+fi
 uci -q commit luci

@@ -17,6 +17,7 @@
 
 	local board = util.ubus("system", "board") or {}
 	local node = disp.context.dispatched or {}
+	local current_path = disp.context.path or disp.context.requestpath or {}
 	local page = node.title and translate(node.title) or ""
 	local title = board.hostname or "?"
 	if page ~= "" then
@@ -26,7 +27,7 @@
 	http.prepare_content("text/html")
 -%>
 <!DOCTYPE html>
-<html lang="<%=pcdata(lang)%>" data-darkmode="false">
+<html lang="<%=pcdata(lang)%>" data-darkmode="false" data-nx-theme>
 	<head>
 		<meta charset="utf-8">
 		<title><%=pcdata(title)%> · NX</title>
@@ -42,7 +43,7 @@
 				} catch (e) {}
 			})();
 		</script>
-		<link rel="stylesheet" href="<%=pcdata(media)%>/cascade.css?v=1.0.0-nx">
+		<link rel="stylesheet" href="<%=pcdata(media)%>/cascade.css?v=1.0.0-nx2">
 		<link rel="icon" href="<%=pcdata(media)%>/nx-golden-dragon.png" type="image/png" sizes="64x64">
 		<% if node.css then %>
 		<link rel="stylesheet" href="<%=pcdata(resource)%>/<%=pcdata(node.css)%>">
@@ -53,8 +54,9 @@
 		<script src="<%=pcdata(url('admin', 'translations', lang))%>"></script>
 		<script src="<%=pcdata(resource)%>/cbi.js"></script>
 	</head>
-	<body class="lang_<%=pcdata(lang)%> <%=pcdata(page)%>" data-page="<%=pcdata(table.concat(disp.context.requestpath or {}, '-'))%>">
+	<body class="lang_<%=pcdata(lang)%> <%=pcdata(page)%>" data-page="<%=pcdata(table.concat(current_path, '-'))%>" data-nx-page-url="<%=pcdata(disp.build_url(unpack(current_path)))%>">
 		<% if not blank_page then %>
+	<a class="nx-skip-link" href="#maincontent"><%:Skip to content%></a>
 		<header>
 			<a class="brand mf-brand-wordmark" href="<%=pcdata(url('admin'))%>" title="NX 管理首页" aria-label="<%=pcdata(brand_title)%> · 管理首页">
 				<span class="mf-brand-wrap">
@@ -65,7 +67,7 @@
 				</span>
 			</a>
 			<button type="button" id="mf-menu-toggle" class="btn" aria-controls="topmenu" aria-expanded="false">菜单</button>
-			<ul class="nav" id="topmenu" style="display:none"></ul>
+			<ul class="nav" id="topmenu" aria-label="管理菜单" style="display:none"></ul>
 			<div id="indicators" class="pull-right"></div>
 			<div class="mf-sidebar-foot">
 				<div id="mf-theme-toggle" class="mf-mode-switch" role="group" aria-label="深浅模式切换">
@@ -81,13 +83,15 @@
 				</button>
 			</div>
 		</header>
-		<div id="maincontent" class="container">
+		<div id="maincontent" class="container" role="main" tabindex="-1">
 			<% if sys.process.info("uid") == 0 and sys.user.getuser("root") and not sys.user.getpasswd("root") then %>
-			<div class="alert-message warning">
-				<h4><%:No password set!%></h4>
-				<p><%:There is no password set on this router. Please configure a root password to protect the web interface.%></p>
+			<div class="alert-message warning nx-admin-notice" role="status">
+				<div>
+					<h4><%:No password set!%></h4>
+					<p><%:There is no password set on this router. Please configure a root password to protect the web interface.%></p>
+				</div>
 				<% if disp.lookup("admin/system/admin") then %>
-				<div class="right"><a class="btn" href="<%=pcdata(url('admin', 'system', 'admin'))%>"><%:Go to password configuration...%></a></div>
+				<a class="btn" href="<%=pcdata(url('admin', 'system', 'admin'))%>"><%:Go to password configuration...%></a>
 				<% end %>
 			</div>
 			<% end %>

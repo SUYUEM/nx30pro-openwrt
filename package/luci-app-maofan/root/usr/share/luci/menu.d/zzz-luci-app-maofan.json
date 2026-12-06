@@ -1,7 +1,7 @@
 {
 	"admin/dashboard": {
-		"title": "NX 仪表盘",
-		"order": 0,
+		"title": "主页",
+		"order": 1,
 		"action": {
 			"type": "view",
 			"path": "maofan/overview"

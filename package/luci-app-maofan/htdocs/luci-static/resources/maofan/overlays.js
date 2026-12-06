@@ -53,6 +53,38 @@ function setText(node, value) {
 		node.textContent = text;
 }
 
+function dialogFocus(panel, closeButton) {
+	var previous = null;
+	panel.addEventListener('keydown', function(event) {
+		if (event.key !== 'Tab')
+			return;
+		var controls = Array.from(panel.querySelectorAll('a[href], button, input, select, textarea, [tabindex]'))
+			.filter(function(control) {
+				return !control.disabled && control.tabIndex >= 0 && control.getClientRects().length;
+			});
+		if (!controls.length)
+			return;
+		var first = controls[0];
+		var last = controls[controls.length - 1];
+		if (event.shiftKey ? document.activeElement === first : document.activeElement === last) {
+			event.preventDefault();
+			(event.shiftKey ? last : first).focus();
+		}
+	});
+	return {
+		enter: function() {
+			if (!panel.contains(document.activeElement))
+				previous = document.activeElement;
+			closeButton.focus({ preventScroll: true });
+		},
+		leave: function() {
+			if (panel.contains(document.activeElement) && previous && previous.isConnected)
+				previous.focus({ preventScroll: true });
+			previous = null;
+		}
+	};
+}
+
 function svgNode(tag, attrs) {
 	var n = document.createElementNS(SVG_NS, tag);
 	Object.keys(attrs || {}).forEach(function(k) {
@@ -404,6 +436,7 @@ function createConnectionsModal(hostRoot, api, helpers) {
 	closeBtn.type = 'button';
 	closeBtn.setAttribute('aria-label', '关闭');
 	closeBtn.appendChild(helpers.icon('close', 'mf-ico'));
+	var focus = dialogFocus(modal, closeBtn);
 
 	var header = add(el('div', 'mf-modal-head'), [
 		add(el('div', 'mf-modal-title-wrap'), [
@@ -491,12 +524,17 @@ function createConnectionsModal(hostRoot, api, helpers) {
 	var table = el('table', 'mf-table mf-cm-table');
 	var theadRow = el('tr');
 	['协议', '来源终端', '目标地址', '状态', '超时', '流量'].forEach(function(t, idx) {
-		theadRow.appendChild(el('th', idx >= 4 ? 'is-right' : '', t));
+		var column = el('th', idx >= 4 ? 'is-right' : '', t);
+		column.scope = 'col';
+		theadRow.appendChild(column);
 	});
 	table.appendChild(add(el('thead'), [theadRow]));
 	var tbody = el('tbody');
 	table.appendChild(tbody);
 	var tableWrap = add(el('div', 'mf-cm-table-wrap'), [table]);
+	tableWrap.tabIndex = 0;
+	tableWrap.setAttribute('role', 'region');
+	tableWrap.setAttribute('aria-label', '连接列表');
 
 	var footerNote = el('div', 'mf-cm-footer', '正在读取实时连接…');
 
@@ -623,10 +661,11 @@ function createConnectionsModal(hostRoot, api, helpers) {
 				var protoTd = add(el('td'), [el('span', 'mf-badge-sm ' + protoCls, String(e.proto || '').toUpperCase())]);
 
 				var srcAddr = e.src_ip + (e.src_port != null ? (':' + e.src_port) : '');
-				var srcTd = add(el('td', 'mf-cm-src'), [
+				var src = add(el('div', 'mf-cm-src'), [
 					el('strong', 'mf-cm-dev', e.device_name || e.src_ip),
 					el('span', 'mf-cm-addr', srcAddr)
 				]);
+				var srcTd = add(el('td'), [src]);
 
 				var dstAddr = e.dst_ip + (e.dst_port != null ? (':' + e.dst_port) : '');
 				var dstChildren = [el('span', 'mf-cm-addr-main', dstAddr)];
@@ -691,6 +730,7 @@ function createConnectionsModal(hostRoot, api, helpers) {
 		updateFilterButtons();
 		isOpen = true;
 		backdrop.style.display = 'flex';
+		focus.enter();
 		requestAnimationFrame(function() {
 			backdrop.classList.add('is-open');
 		});
@@ -703,6 +743,7 @@ function createConnectionsModal(hostRoot, api, helpers) {
 		isOpen = false;
 		clearTimeout(timer);
 		backdrop.classList.remove('is-open');
+		focus.leave();
 		setTimeout(function() {
 			if (!isOpen)
 				backdrop.style.display = 'none';
@@ -745,6 +786,7 @@ function createDeviceDrawer(hostRoot, api, helpers, callbacks) {
 	closeBtn.type = 'button';
 	closeBtn.setAttribute('aria-label', '关闭');
 	closeBtn.appendChild(helpers.icon('close', 'mf-ico'));
+	var focus = dialogFocus(drawer, closeBtn);
 	var topBar = add(el('div', 'mf-drawer-top'), [
 		el('h3', '', '终端详情'),
 		closeBtn
@@ -1512,6 +1554,7 @@ function createDeviceDrawer(hostRoot, api, helpers, callbacks) {
 		render(item);
 		isOpen = true;
 		backdrop.style.display = 'flex';
+		focus.enter();
 		requestAnimationFrame(function() {
 			backdrop.classList.add('is-open');
 		});
@@ -1536,6 +1579,7 @@ function createDeviceDrawer(hostRoot, api, helpers, callbacks) {
 		toggleEdit(false);
 		toggleStaticPanel(false);
 		backdrop.classList.remove('is-open');
+		focus.leave();
 		setTimeout(function() {
 			if (!isOpen)
 				backdrop.style.display = 'none';
