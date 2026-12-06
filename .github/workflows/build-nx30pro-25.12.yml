@@ -1,0 +1,85 @@
+name: Build NX30 Pro 25.12 (64 MiB UBI)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/build-nx30pro-25.12.yml
+      - configs/mt7981-nx30pro-25.12.config
+      - firmware/nx30pro-25.12/**
+      - package/luci-theme-maofan/htdocs/luci-static/maofan/nx-golden-dragon.png
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nx30pro-25.12-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      MTK_COMMIT: 458d2f7e9295ee3709dc4f0d5ca5fabbd4cc1863
+      MAOFAN_COMMIT: 83856ed270a5747fe1d4b08844e6bdce694c590f
+      HONK_FEED_COMMIT: 2feceaca37f9f54754a95a574a86220f508854ac
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install build tools
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential clang clangd flex gawk gettext libelf-dev libncurses-dev \
+            libssl-dev llvm pahole python3-setuptools rsync swig unzip zlib1g-dev zstd \
+            bison ccache cmake device-tree-compiler file git jq libzstd-dev lld \
+            patch pkgconf qemu-utils texinfo u-boot-tools wget xsltproc xxd
+          df -h "$RUNNER_TEMP"
+
+      - name: Prepare pinned firmware and packages
+        run: |
+          checkout() {
+            git init -q "$3"
+            git -C "$3" fetch --depth=1 "$1" "$2"
+            git -C "$3" checkout -q --detach FETCH_HEAD
+          }
+          checkout https://github.com/chasey-dev/immortalwrt-mt798x-rebase.git "$MTK_COMMIT" "$RUNNER_TEMP/openwrt"
+          checkout https://github.com/SUYUEM/luci-theme-maofan.git "$MAOFAN_COMMIT" "$RUNNER_TEMP/maofan"
+          checkout https://github.com/daeuniverse/openwrt-packages.git "$HONK_FEED_COMMIT" "$RUNNER_TEMP/honk-feed"
+          python3 firmware/nx30pro-25.12/prepare.py "$RUNNER_TEMP/openwrt" "$RUNNER_TEMP/maofan" "$RUNNER_TEMP/honk-feed"
+
+      - name: Configure NX30 Pro and check component selection
+        run: |
+          config="$GITHUB_WORKSPACE/configs/mt7981-nx30pro-25.12.config"
+          cd "$RUNNER_TEMP/openwrt"
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+          cp "$config" .config
+          make defconfig
+          missing=$(grep -Fxvf .config <(grep -E '^CONFIG_.*=y$' "$config") || true)
+          if [[ -n "$missing" ]]; then
+            printf 'Required configuration was dropped:\n%s\n' "$missing" >&2
+            exit 1
+          fi
+
+      - name: Build firmware
+        run: |
+          cd "$RUNNER_TEMP/openwrt"
+          make download -j8
+          make -j"$(nproc)" || make -j1 V=s
+
+      - name: Verify kernel, package manifest and UBI image size
+        run: |
+          python3 firmware/nx30pro-25.12/verify.py "$RUNNER_TEMP/openwrt" \
+            configs/mt7981-nx30pro-25.12.config "$RUNNER_TEMP/nx30pro-artifact"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NX30Pro-25.12-MTK-NMBM-64MiB-${{ github.run_number }}
+          path: ${{ runner.temp }}/nx30pro-artifact/*
+          if-no-files-found: error
