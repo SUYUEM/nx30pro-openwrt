@@ -30,7 +30,7 @@ def require(available, needed, label):
 def verify(buildroot, config, output):
     requested = config.read_text().splitlines()
     selected = set((buildroot / ".config").read_text().splitlines())
-    require(selected, (line for line in requested if line.startswith("CONFIG_") and line.endswith("=y")),
+    require(selected, (line for line in requested if line.startswith("CONFIG_") and line.endswith(("=y", "=m"))),
             "build settings")
     kernel = exactly_one(buildroot.glob("build_dir/target-*/linux-mediatek_filogic/linux-6.12*/.config"),
                          "Filogic Linux 6.12 configuration")

@@ -67,7 +67,7 @@ jobs:
             exit 1
           fi
           cat defconfig.log
-          missing=$(grep -Fxvf .config <(grep -E '^CONFIG_.*=y$' "$config") || true)
+          missing=$(grep -Fxvf .config <(grep -E '^CONFIG_.*=[ym]$' "$config") || true)
           if [[ -n "$missing" ]]; then
             while IFS= read -r option; do
               printf '::error title=Required configuration was dropped::%s\n' "$option"
