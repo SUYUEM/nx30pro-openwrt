@@ -153,18 +153,27 @@ jobs:
       run: |
         short_commit=${GITHUB_SHA:0:12}
         printf 'release_tag=NX30Pro-ImmortalWrt-21.02-%s\nshort_commit=%s\n' "$short_commit" "$short_commit" >> "$GITHUB_OUTPUT"
-        touch release.txt
-        echo "### H3C Magic NX30 Pro ImmortalWrt 21.02 固件" >> release.txt
-        echo "- 上游: [hanwckf/immortalwrt-mt798x]($UPSTREAM_URL/tree/$UPSTREAM_BRANCH)" >> release.txt
-        echo "- 构建提交: [$GITHUB_SHA]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA)" >> release.txt
-        echo "- 后台: 默认使用 NX 主题，登录后进入主页仪表盘" >> release.txt
-        echo "- 主页: 家庭网络状态、设备流量与实时连接明细" >> release.txt
-        echo "- 无线驱动: 上游 MediaTek MTWiFi 驱动与 mtwifi-cfg" >> release.txt
-        echo "- 硬件加速: MediaTek 双 PPE 硬件 NAT" >> release.txt
-        echo "- 硬件流控: 联发科硬件 QoS (luci-app-eqos-mtk)" >> release.txt
-        echo "- 后台地址: 192.168.124.1" >> release.txt
-        echo "- 登录用户名: root" >> release.txt
-        echo "- 登录密码: 已预置初始密码" >> release.txt
+        cat > release.txt <<'EOF'
+        ## NX 固件 · H3C Magic NX30 Pro
+
+        基于 ImmortalWrt 21.02 和 Linux 5.4，适用于采用 MTK U-Boot / 64 MiB UBI 布局的 H3C Magic NX30 Pro。
+
+        - 集成原厂 MTWiFi、mtwifi-cfg、MTK 双 PPE 硬件 NAT 和硬件 QoS。
+        - 登录直接进入 NX 主页，查看设备流量、端口状态和实时连接明细。
+        - 实时连接支持 IPv6 归属与搜索，图表支持 Mbps 和 Gbps，终端可自定义图标和接入方式标注。
+
+        ## 选择镜像
+
+        | 文件名后缀 | 使用场景 |
+        | --- | --- |
+        | `h3c_nx30pro-squashfs-factory.bin` | 从匹配布局的 MTK U-Boot Web 恢复页刷入 |
+        | `h3c_nx30pro-squashfs-sysupgrade.bin` | 从同机型、同布局的 ImmortalWrt 21.02 升级 |
+
+        全新安装或恢复出厂后，在 LAN 侧访问 `http://192.168.124.1`，用户名为 `root`，使用预置初始密码。保留配置升级时，沿用原有地址和密码。
+        EOF
+        printf '\n[固件源码 %s](%s/%s/commit/%s) · [ImmortalWrt 上游](%s/tree/%s)\n' \
+          "$short_commit" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_SHA" \
+          "$UPSTREAM_URL" "$UPSTREAM_BRANCH" >> release.txt
         echo "status=success" >> $GITHUB_OUTPUT
 
     - name: Upload firmware to release
