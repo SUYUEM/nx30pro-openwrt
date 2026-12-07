@@ -30,18 +30,44 @@ cd "$SOURCE_DIR"
 
 echo "=== 3. 更新并安装 Feeds ==="
 ./scripts/feeds update -a
+if [ -f feeds/openclash/luci-app-openclash/Makefile ] && ! grep -q '^PKG_BUILD_DEPENDS:=' feeds/openclash/luci-app-openclash/Makefile; then
+    sed -i '/^PKG_BUILD_DIR:=/a PKG_BUILD_DEPENDS:=luci-base/host' feeds/openclash/luci-app-openclash/Makefile
+fi
 ./scripts/feeds install -a
 
 echo "=== 4. 应用 NX30 Pro 固件配置 ==="
 cp -f "$CONFIG_FILE" .config
 
 make defconfig
-for package in luci-theme-maofan luci-app-maofan maofan-data ucode ucode-mod-fs ucode-mod-ubus ucode-mod-uci; do
+if grep -qx 'CONFIG_PACKAGE_dnsmasq=y' .config; then
+    echo "CONFIG_PACKAGE_dnsmasq=y 与 dnsmasq-full 冲突" >&2
+    exit 1
+fi
+for package in \
+    luci-theme-maofan luci-app-maofan maofan-data ucode ucode-mod-fs ucode-mod-ubus ucode-mod-uci \
+    dnsmasq-full dnsmasq_full_ipset luci-compat luci-app-openclash \
+    bash ruby ruby-yaml ip-full ipset iptables-mod-tproxy kmod-ipt-tproxy kmod-tun kmod-inet-diag; do
     if ! grep -qx "CONFIG_PACKAGE_$package=y" .config; then
         echo "make defconfig 后未选中 $package" >&2
         exit 1
     fi
 done
+
+echo "=== 4.5 预置 OpenClash Mihomo (Meta) 内核 ==="
+OPENCLASH_TMP="$(mktemp -d)"
+trap 'rm -rf "$OPENCLASH_TMP"' EXIT
+curl -fsSL --retry 3 --connect-timeout 15 \
+    -o "$OPENCLASH_TMP/clash-linux-arm64.tar.gz" \
+    "https://raw.githubusercontent.com/vernesong/OpenClash/core/master/meta/clash-linux-arm64.tar.gz"
+tar -xzf "$OPENCLASH_TMP/clash-linux-arm64.tar.gz" -C "$OPENCLASH_TMP"
+CORE_BIN="$(find "$OPENCLASH_TMP" -maxdepth 2 -type f \( -name 'clash' -o -name 'clash_meta' -o -name 'mihomo*' \) | head -n 1)"
+if [ -z "$CORE_BIN" ] || [ ! -s "$CORE_BIN" ]; then
+    echo "提取 OpenClash Meta (Mihomo) 内核失败" >&2
+    exit 1
+fi
+mkdir -p files/etc/openclash/core
+install -m 0755 "$CORE_BIN" files/etc/openclash/core/clash_meta
+file files/etc/openclash/core/clash_meta | grep -qi 'ARM aarch64'
 
 echo "=== 5. 预下载所有软件包缓存 ==="
 make download -j8

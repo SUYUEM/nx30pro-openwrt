@@ -61,6 +61,9 @@ jobs:
     - name: Update and install feeds
       run: |
         ./scripts/feeds update -a
+        if [ -f feeds/openclash/luci-app-openclash/Makefile ] && ! grep -q '^PKG_BUILD_DEPENDS:=' feeds/openclash/luci-app-openclash/Makefile; then
+          sed -i '/^PKG_BUILD_DIR:=/a PKG_BUILD_DEPENDS:=luci-base/host' feeds/openclash/luci-app-openclash/Makefile
+        fi
         ./scripts/feeds install -a
 
     - name: Load NX30 Pro configuration
@@ -68,6 +71,7 @@ jobs:
         # 使用上游 MT7981 软件包配置，只生成 NX30 Pro 镜像
         cp -f defconfig/mt7981-ax3000.config .config
         sed -i -E '/^CONFIG_TARGET_DEVICE(_PACKAGES)?_mediatek_mt7981_DEVICE_/d' .config
+        sed -i '/^CONFIG_PACKAGE_dnsmasq=y$/d' .config
 
         # 2. 追加 LuCI 中文语言包、可选主题与常用插件
         cat >> .config <<EOF
@@ -76,6 +80,7 @@ jobs:
         CONFIG_PACKAGE_luci-i18n-base-zh-cn=y
         CONFIG_PACKAGE_luci-i18n-firewall-zh-cn=y
         CONFIG_PACKAGE_luci-i18n-opkg-zh-cn=y
+        CONFIG_PACKAGE_luci-compat=y
         CONFIG_PACKAGE_luci-theme-maofan=y
         CONFIG_PACKAGE_luci-app-maofan=y
         CONFIG_PACKAGE_luci-app-upnp=y
@@ -84,6 +89,10 @@ jobs:
         CONFIG_PACKAGE_luci-i18n-autoreboot-zh-cn=y
         CONFIG_PACKAGE_luci-app-ttyd=y
         CONFIG_PACKAGE_luci-i18n-ttyd-zh-cn=y
+        # CONFIG_PACKAGE_dnsmasq is not set
+        CONFIG_PACKAGE_dnsmasq-full=y
+        CONFIG_PACKAGE_dnsmasq_full_ipset=y
+        CONFIG_PACKAGE_luci-app-openclash=y
         CONFIG_PACKAGE_curl=y
         CONFIG_PACKAGE_wget-ssl=y
         CONFIG_PACKAGE_htop=y
@@ -100,12 +109,37 @@ jobs:
 
         make defconfig
         grep -qx 'CONFIG_TARGET_DEVICE_mediatek_mt7981_DEVICE_h3c_nx30pro=y' .config
-        for package in luci-theme-maofan luci-app-maofan maofan-data ucode ucode-mod-fs ucode-mod-ubus ucode-mod-uci; do
+        if grep -qx 'CONFIG_PACKAGE_dnsmasq=y' .config; then
+          echo "CONFIG_PACKAGE_dnsmasq=y conflicts with dnsmasq-full" >&2
+          exit 1
+        fi
+        for package in \
+          luci-theme-maofan luci-app-maofan maofan-data ucode ucode-mod-fs ucode-mod-ubus ucode-mod-uci \
+          dnsmasq-full dnsmasq_full_ipset luci-compat luci-app-openclash \
+          bash ruby ruby-yaml ip-full ipset iptables-mod-tproxy kmod-ipt-tproxy kmod-tun kmod-inet-diag; do
           if ! grep -qx "CONFIG_PACKAGE_$package=y" .config; then
             echo "$package was not selected after make defconfig" >&2
             exit 1
           fi
         done
+
+    - name: Pre-bundle OpenClash Mihomo (Meta) core
+      run: |
+        tmp_dir="$(mktemp -d)"
+        trap 'rm -rf "$tmp_dir"' EXIT
+        curl -fsSL --retry 3 --connect-timeout 15 \
+          -o "$tmp_dir/clash-linux-arm64.tar.gz" \
+          "https://raw.githubusercontent.com/vernesong/OpenClash/core/master/meta/clash-linux-arm64.tar.gz"
+        tar -xzf "$tmp_dir/clash-linux-arm64.tar.gz" -C "$tmp_dir"
+        core_bin="$(find "$tmp_dir" -maxdepth 2 -type f \( -name 'clash' -o -name 'clash_meta' -o -name 'mihomo*' \) | head -n 1)"
+        if [ -z "$core_bin" ] || [ ! -s "$core_bin" ]; then
+          echo "Failed to extract OpenClash Meta (Mihomo) core binary" >&2
+          exit 1
+        fi
+        mkdir -p files/etc/openclash/core
+        install -m 0755 "$core_bin" files/etc/openclash/core/clash_meta
+        file files/etc/openclash/core/clash_meta | grep -qi 'ARM aarch64'
+        ls -lh files/etc/openclash/core/clash_meta
 
     - name: Download package dependencies
       id: package
@@ -159,6 +193,7 @@ jobs:
         基于 ImmortalWrt 21.02 和 Linux 5.4，适用于采用 MTK U-Boot / 64 MiB UBI 布局的 H3C Magic NX30 Pro。
 
         - 集成原厂 MTWiFi、mtwifi-cfg、MTK 双 PPE 硬件 NAT 和硬件 QoS。
+        - 集成 OpenClash 并预置 Mihomo (Meta) `linux-arm64` 内核（启用透明代理时请按需关闭或绕过 MTK HWNAT）。
         - 登录直接进入 NX 主页，查看设备流量、端口状态和实时连接明细。
         - 实时连接支持 IPv6 归属与搜索，图表支持 Mbps 和 Gbps，终端可自定义图标和接入方式标注。
 

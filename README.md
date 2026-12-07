@@ -5,6 +5,7 @@ NX 是面向新华三 **H3C Magic NX30 Pro**（MT7981B）的 ImmortalWrt 21.02 �
 ## 固件功能
 
 - **无线与加速**。在 LuCI 中通过 mtwifi-cfg 管理原厂 MTWiFi，支持 MTK 双 PPE 硬件 NAT 和硬件 QoS。
+- **OpenClash（Mihomo 内核）**。内置 `luci-app-openclash` 与 `dnsmasq-full`，并预置 Mihomo (Meta) `linux-arm64` 内核，开箱可用（开启透明代理时请按需关闭或绕过 MTK HWNAT）。
 - **NX 主页**。金龙图标、深浅色模式、WAN 实时速率、设备流量、物理端口状态和 NAT 检测。
 - **实时连接明细**。按终端、TCP／UDP 和连接状态筛选，支持按设备名、IPv4、IPv6 或端口搜索。硬件卸载的流量可能绕过部分内核统计。
 - **终端管理**。查看设备详情，分配静态 DHCP 地址，设置终端图标和接入方式标注。
