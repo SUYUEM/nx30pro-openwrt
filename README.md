@@ -9,7 +9,9 @@
 | NX 主题 | 金龙图标、深浅色模式，登录后直接进入主页仪表盘 |
 | 主页仪表盘 | WAN 实时速率、设备流量、实时连接明细、静态 DHCP 租约和 NAT 检测 |
 
-在 **主页 → 连接数 → 查看明细**，可以按终端、TCP／UDP 或连接状态筛选，也可搜索设备名、IP 或端口。启用硬件卸载后，连接表可能只显示部分连接。 [MaoFan 上游](https://github.com/SUYUEM/luci-theme-maofan/tree/83856ed270a5747fe1d4b08844e6bdce694c590f)
+在 **主页 → 连接数 → 查看明细**，可以按终端、TCP／UDP 或连接状态筛选，也可搜索设备名、IP 或端口。启用硬件卸载后，连接表可能只显示部分连接。
+
+NX 主题基于 MaoFan，使用适配 21.02 的 Lua LuCI 模板。近期从上游回移了 IPv6 连接归属、设备流量漏采修复、图表刻度、终端图标和手动接入方式标注。 [MaoFan 上游](https://github.com/huladabang/luci-theme-maofan/tree/b33a9d7f4b9b2518cc1bec6f75d4848eb38e1770)
 
 采集和壁纸设置保存在 `/etc/config/maofan`，修改后可运行 `/etc/init.d/maofan-collector restart`。本地壁纸放入 `/www/luci-static/maofan/background/`，支持 JPG、PNG 和 WebP。可用 `wallpaper_mode` 选择 `local`、`gradient` 或 `custom`，自定义模式通过 `wallpaper_url` 设置图片地址。
 

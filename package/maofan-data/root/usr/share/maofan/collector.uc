@@ -2,6 +2,8 @@
 import * as fs from 'fs';
 import { connect } from 'ubus';
 import { cursor } from 'uci';
+import { sample_conntrack_flow, prune_conntrack_flows } from './conntrack-accounting.uc';
+import { canon_ip } from './iputil.uc';
 
 const HISTORY_PATH = '/tmp/maofan-history.json';
 const HISTORY_TMP = '/tmp/maofan-history.json.new';
@@ -223,8 +225,7 @@ let nlbw_probe_done = false;
 let nlbw_available = false;
 let last_nlbw_check_mono = -300;
 let ct_enabled_tried = false;
-let ct_initialized = false;
-let ct_prev_flows = {};
+const ct_flow_baselines = {};
 let ct_totals = {};
 let ct_last_poll_mono = -CT_POLL_INTERVAL;
 let lan_ip_to_mac = {};
@@ -484,7 +485,7 @@ function poll_known_clients(now_ts) {
 		if (item?.ip && item.ip != lan_self_ip)
 			next_ip_map[item.ip] = mac;
 		if (item?.ipv6 && item.ipv6 != lan_self_ip && substr(lc(item.ipv6), 0, 5) != 'fe80:')
-			next_ip_map[lc(item.ipv6)] = mac;
+			next_ip_map[canon_ip(item.ipv6)] = mac;
 	}
 	for (let lease in (ubus_call('luci-rpc', 'getDHCPLeases').dhcp_leases ?? [])) {
 		if (lease?.ipaddr && lease?.macaddr && lease.ipaddr != lan_self_ip)
@@ -494,14 +495,14 @@ function poll_known_clients(now_ts) {
 		if (n?.ip && n.ip != lan_self_ip)
 			next_ip_map[n.ip] = mac;
 		if (n?.ipv6 && substr(lc(n.ipv6), 0, 5) != 'fe80:')
-			next_ip_map[lc(n.ipv6)] = mac;
+			next_ip_map[canon_ip(n.ipv6)] = mac;
 	}
 	lan_ip_to_mac = next_ip_map;
 
 	return changed;
 }
 
-function poll_conntrack_accounting() {
+function poll_conntrack_accounting(mono) {
 	if (!fs.access('/proc/net/nf_conntrack'))
 		return false;
 	if (!ct_enabled_tried) {
@@ -514,10 +515,10 @@ function poll_conntrack_accounting() {
 	let first_line = conntrack?.read('line');
 	if (!length(first_line)) {
 		conntrack?.close();
+		prune_conntrack_flows(ct_flow_baselines, mono);
 		return false;
 	}
 
-	let cur_flows = {};
 	let has_any_bytes = false;
 	for (let line = first_line; length(line); line = conntrack.read('line')) {
 		let parts = split(trim(line), /\s+/);
@@ -552,9 +553,9 @@ function poll_conntrack_accounting() {
 			continue;
 		has_any_bytes = true;
 
-		let s1k = index(s1, ':') >= 0 ? lc(s1) : s1;
-		let d1k = index(d1, ':') >= 0 ? lc(d1) : d1;
-		let s2k = s2 ? (index(s2, ':') >= 0 ? lc(s2) : s2) : null;
+		let s1k = canon_ip(s1);
+		let d1k = canon_ip(d1);
+		let s2k = s2 ? canon_ip(s2) : null;
 		let m1 = lan_ip_to_mac[s1k];
 		let m2 = lan_ip_to_mac[d1k];
 		let m2r = s2k ? lan_ip_to_mac[s2k] : null;
@@ -573,28 +574,15 @@ function poll_conntrack_accounting() {
 		}
 
 		let fkey = proto + '|' + s1k + '|' + sp1 + '|' + d1k + '|' + dp1;
-		cur_flows[fkey] = [rx, tx];
-
-		let drx = 0, dtx = 0;
-		let prev = ct_prev_flows[fkey];
-		if (prev) {
-			drx = rx >= prev[0] ? (rx - prev[0]) : rx;
-			dtx = tx >= prev[1] ? (tx - prev[1]) : tx;
-		} else if (ct_initialized) {
-			drx = rx;
-			dtx = tx;
-		}
+		let delta = sample_conntrack_flow(ct_flow_baselines, fkey, rx, tx, mono);
 
 		if (!ct_totals[mac])
 			ct_totals[mac] = { rx: 0, tx: 0 };
-		if (drx > 0)
-			ct_totals[mac].rx += drx;
-		if (dtx > 0)
-			ct_totals[mac].tx += dtx;
+		ct_totals[mac].rx += delta[0];
+		ct_totals[mac].tx += delta[1];
 	}
 	conntrack.close();
-	ct_prev_flows = cur_flows;
-	ct_initialized = true;
+	prune_conntrack_flows(ct_flow_baselines, mono);
 	let acct_now = trim(fs.readfile('/proc/sys/net/netfilter/nf_conntrack_acct') ?? '');
 	return has_any_bytes || acct_now == '1';
 }
@@ -809,7 +797,7 @@ while (running) {
 			nlbw_available = false;
 			if (!length(keys(lan_ip_to_mac)))
 				poll_known_clients(now);
-			if (poll_conntrack_accounting()) {
+			if (poll_conntrack_accounting(mono)) {
 				accounting_source = 'conntrack';
 				ct_last_poll_mono = mono;
 			}
@@ -822,7 +810,7 @@ while (running) {
 		let ct_gap = ct_cnt > 5000 ? 15 : CT_POLL_INTERVAL;
 		if ((mono - ct_last_poll_mono) >= ct_gap) {
 			ct_last_poll_mono = mono;
-			if (poll_conntrack_accounting())
+			if (poll_conntrack_accounting(mono))
 				accounting_source = 'conntrack';
 		}
 	}
@@ -838,7 +826,7 @@ while (running) {
 				nlbw_available = false;
 				prev_totals = null;
 				prev_totals_mono = null;
-				if (poll_conntrack_accounting()) {
+			if (poll_conntrack_accounting(mono)) {
 					accounting_source = 'conntrack';
 					totals = clone_ct_totals();
 				}

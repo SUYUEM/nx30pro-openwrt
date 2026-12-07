@@ -14,7 +14,7 @@ define Package/luci-theme-maofan
   CATEGORY:=LuCI
   SUBMENU:=4. Themes
   TITLE:=NX theme for Lua LuCI
-  URL:=https://github.com/SUYUEM/luci-theme-maofan
+  URL:=https://github.com/huladabang/luci-theme-maofan
   DEPENDS:=+luci-base +luci-theme-bootstrap
 endef
 

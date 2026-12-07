@@ -71,6 +71,7 @@ if (!match(iface, /^[A-Za-z0-9_]{1,32}$/))
 
 let wan = call('network.interface.' + iface, 'status');
 let wan6 = call('network.interface.' + iface + '6', 'status');
+let dynamic_wan6 = iface == 'lan' ? {} : call('network.interface.' + iface + '_6', 'status');
 let dev = wan.l3_device;
 let lan = call('network.interface.lan', 'status');
 
@@ -196,13 +197,20 @@ for (let line in split(command('ip neigh show 2>/dev/null'), '\n')) {
 	}
 }
 
-// Load custom device names & icons from /etc/config/maofan
+const custom_access_labels = {
+	wired: '有线',
+	wifi: 'Wi-Fi',
+	'2.4g': 'Wi-Fi · 2.4 GHz',
+	'5g': 'Wi-Fi · 5 GHz'
+};
 let custom_devices = {};
 cfg.foreach('maofan', 'device', (s) => {
 	if (type(s.mac) == 'string') {
+		let access = type(s.access) == 'string' ? lc(trim(s.access)) : '';
 		custom_devices[lc(s.mac)] = {
 			name: (type(s.name) == 'string' && length(trim(s.name))) ? trim(s.name) : null,
-			icon: (type(s.icon) == 'string' && length(trim(s.icon))) ? trim(s.icon) : null
+			icon: (type(s.icon) == 'string' && length(trim(s.icon))) ? trim(s.icon) : null,
+			access: custom_access_labels[access] ? access : null
 		};
 	}
 });
@@ -470,6 +478,7 @@ for (let mac, client in online_map) {
 		name: display_name,
 		hostname: orig_name,
 		custom_name: cust?.name ?? null,
+		custom_access: cust?.access ?? null,
 		icon: cust?.icon ?? null,
 		ip: ip,
 		ipv6: client.ipv6,
@@ -477,7 +486,7 @@ for (let mac, client in online_map) {
 		state: client.state,
 		online: true,
 		last_seen: now,
-		access: w ? ('Wi-Fi · ' + w.band) : '有线／待识别',
+		access: custom_access_labels[cust?.access] ?? (w ? ('Wi-Fi · ' + w.band) : '有线／待识别'),
 		signal: w?.signal ?? null,
 		wireless: w,
 		dhcp_expires: lease?.expires ?? null,
@@ -960,6 +969,7 @@ for (let mac in keys(offline_candidates)) {
 		name: display_name,
 		hostname: orig_name,
 		custom_name: cust?.name ?? null,
+		custom_access: cust?.access ?? null,
 		icon: cust?.icon ?? null,
 		ip: ip,
 		ipv6: known.ipv6 ?? null,
@@ -967,7 +977,7 @@ for (let mac in keys(offline_candidates)) {
 		state: 'OFFLINE',
 		online: false,
 		last_seen: last_seen,
-		access: known.access ?? '历史记录',
+		access: custom_access_labels[cust?.access] ?? known.access ?? '历史记录',
 		signal: null,
 		wireless: null,
 		dhcp_expires: lease?.expires ?? null,
@@ -1056,10 +1066,13 @@ function pick_ipv6_entry(list, with_mask) {
 }
 
 let wan_ipv6_addr = pick_ipv6_entry(wan6['ipv6-address'], false) ??
+	pick_ipv6_entry(dynamic_wan6['ipv6-address'], false) ??
 	pick_ipv6_entry(wan['ipv6-address'], false);
 let wan_ipv6_prefix = pick_ipv6_entry(wan6['ipv6-prefix'], true) ??
+	pick_ipv6_entry(dynamic_wan6['ipv6-prefix'], true) ??
 	pick_ipv6_entry(wan['ipv6-prefix'], true) ??
-	pick_ipv6_entry(wan6['ipv6-prefix-assignment'], true);
+	pick_ipv6_entry(wan6['ipv6-prefix-assignment'], true) ??
+	pick_ipv6_entry(dynamic_wan6['ipv6-prefix-assignment'], true);
 let wan_ipv6_any = wan_ipv6_addr ?? wan_ipv6_prefix;
 
 let update_url = trim(cfg.get('maofan', 'main', 'update_url') ?? '');

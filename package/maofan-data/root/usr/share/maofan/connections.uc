@@ -2,6 +2,7 @@
 import * as fs from 'fs';
 import { connect } from 'ubus';
 import { cursor } from 'uci';
+import { canon_ip, expand_ipv6, format_display_ip } from './iputil.uc';
 
 const bus = connect();
 const cfg = cursor();
@@ -56,8 +57,8 @@ let filter_proto = type(req.proto) == 'string' ? lc(trim(req.proto)) : '';
 let filter_state = type(req.state) == 'string' ? lc(trim(req.state)) : '';
 let filter_q = type(req.q) == 'string' ? lc(trim(req.q)) : '';
 let ipv6_endpoint = match(filter_q, /^\[([a-f0-9:.]+)\]:([0-9]+)$/);
-if (ipv6_endpoint)
-	filter_q = ipv6_endpoint[1] + ':' + ipv6_endpoint[2];
+let query_address = expand_ipv6(ipv6_endpoint ? ipv6_endpoint[1] : filter_q);
+let query_port = ipv6_endpoint ? +ipv6_endpoint[2] : null;
 let limit = +(req.limit ?? 200);
 if (limit != limit || limit < 10)
 	limit = 200;
@@ -74,7 +75,7 @@ cfg.foreach('maofan', 'device', (s) => {
 	}
 });
 
-// Build IP -> device metadata map from host hints, DHCP leases, and neighbor table
+// Build canonical IP -> device metadata map from host hints, DHCP leases, and neighbor table
 let ip_map = {};
 let hints = call('luci-rpc', 'getHostHints');
 for (let mac, v in hints) {
@@ -82,10 +83,14 @@ for (let mac, v in hints) {
 	let cust = custom_by_mac[lmac];
 	let label = cust?.name ?? v?.name ?? lmac;
 	let ic = cust?.icon ?? null;
-	for (let ip in (v?.ipaddrs ?? []))
-		ip_map[ip] = { ip, mac: lmac, name: label, icon: ic };
-	for (let ip6 in (v?.ip6addrs ?? []))
-		ip_map[ip6] = { ip: ip6, mac: lmac, name: label, icon: ic };
+	for (let ip in (v?.ipaddrs ?? [])) {
+		let k = canon_ip(ip);
+		if (length(k)) ip_map[k] = { ip: format_display_ip(ip), mac: lmac, name: label, icon: ic };
+	}
+	for (let ip6 in (v?.ip6addrs ?? [])) {
+		let k = canon_ip(ip6);
+		if (length(k)) ip_map[k] = { ip: format_display_ip(ip6), mac: lmac, name: label, icon: ic };
+	}
 }
 
 let leases = call('luci-rpc', 'getDHCPLeases');
@@ -94,8 +99,9 @@ for (let lease in (leases?.dhcp_leases ?? [])) {
 		continue;
 	let lmac = lc(lease.macaddr);
 	let cust = custom_by_mac[lmac];
-	if (!ip_map[lease.ipaddr]) {
-		ip_map[lease.ipaddr] = {
+	let k = canon_ip(lease.ipaddr);
+	if (length(k) && !ip_map[k]) {
+		ip_map[k] = {
 			ip: lease.ipaddr,
 			mac: lmac,
 			name: cust?.name ?? lease.hostname ?? lmac,
@@ -104,32 +110,65 @@ for (let lease in (leases?.dhcp_leases ?? [])) {
 	}
 }
 
-let lan = call('network.interface.lan', 'status');
-let wan_iface = cfg.get('maofan', 'main', 'wan') ?? 'wan';
-if (!match(wan_iface, /^[A-Za-z0-9_]{1,32}$/))
-	wan_iface = 'wan';
-let wan = call('network.interface.' + wan_iface, 'status');
+let dump = call('network.interface', 'dump', {});
+let dump_list = type(dump.interface) == 'array' ? dump.interface : [];
+let lan = null;
+for (let item in dump_list) {
+	if (item?.interface == 'lan') {
+		lan = item;
+		break;
+	}
+}
+if (!lan) {
+	lan = call('network.interface.lan', 'status');
+	if (length(dump_list))
+		push(dump_list, lan);
+}
 
-let router_ips = {};
-for (let a in (lan['ipv4-address'] ?? []))
-	if (a?.address) router_ips[a.address] = true;
-for (let a in (wan['ipv4-address'] ?? []))
-	if (a?.address) router_ips[a.address] = true;
-for (let a in (lan['ipv6-address'] ?? []))
-	if (a?.address) router_ips[a.address] = true;
-for (let a in (wan['ipv6-address'] ?? []))
-	if (a?.address) router_ips[a.address] = true;
+let router_ips = { '127.0.0.1': true };
+router_ips[canon_ip('::1')] = true;
+let router_ifaces = dump_list;
+if (!length(router_ifaces)) {
+	let wan_iface = cfg.get('maofan', 'main', 'wan') ?? 'wan';
+	if (!match(wan_iface, /^[A-Za-z0-9_]{1,32}$/))
+		wan_iface = 'wan';
+	router_ifaces = [
+		lan,
+		call('network.interface.' + wan_iface, 'status'),
+		call('network.interface.' + wan_iface + '6', 'status'),
+		call('network.interface.' + wan_iface + '_6', 'status')
+	];
+}
+for (let iface in router_ifaces) {
+	for (let field in ['ipv4-address', 'ipv6-address']) {
+		for (let item in (iface?.[field] ?? [])) {
+			if (item?.address)
+				router_ips[canon_ip(item.address)] = true;
+		}
+	}
+	for (let prefix in (iface?.['ipv6-prefix-assignment'] ?? [])) {
+		if (prefix?.['local-address']?.address)
+			router_ips[canon_ip(prefix['local-address'].address)] = true;
+	}
+}
 
 for (let line in split(command('ip neigh show 2>/dev/null'), '\n')) {
 	let m = match(line, /^([0-9a-fA-F:.]+) dev ([A-Za-z0-9_.:-]+).*lladdr ([0-9a-fA-F:]{17}) /);
 	if (!m || m[2] != lan.l3_device)
 		continue;
 	let ip = m[1], lmac = lc(m[3]);
-	if (!ip_map[ip]) {
+	let k = canon_ip(ip);
+	if (length(k) && !ip_map[k]) {
 		let cust = custom_by_mac[lmac];
-		ip_map[ip] = { ip, mac: lmac, name: cust?.name ?? lmac, icon: cust?.icon ?? null };
+		let hint_name = hints[lmac]?.name ?? hints[uc(lmac)]?.name ?? null;
+		ip_map[k] = { ip: format_display_ip(ip), mac: lmac, name: cust?.name ?? hint_name ?? lmac, icon: cust?.icon ?? null };
 	}
 }
+
+let filter_ip_canon = length(filter_ip) && filter_ip != '__router__' ? canon_ip(filter_ip) : '';
+let filter_mac = length(filter_ip_canon)
+	? (ip_map[filter_ip_canon]?.mac ?? (match(filter_ip, /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i) ? lc(filter_ip) : null))
+	: null;
 
 const SERVICE_PORTS = {
 	'21': 'FTP', '22': 'SSH', '23': 'Telnet', '25': 'SMTP', '53': 'DNS',
@@ -244,13 +283,15 @@ for (let line = conntrack?.read('line'); length(line); line = conntrack.read('li
 	}
 
 	// Determine owning local device (prefer known LAN client, then router itself, else src_ip)
-	let owner_ip = src_ip;
-	let dev = ip_map[src_ip];
-	if (!dev && ip_map[dst_ip]) {
-		owner_ip = dst_ip;
-		dev = ip_map[dst_ip];
+	let src_canon = canon_ip(src_ip);
+	let dst_canon = canon_ip(dst_ip);
+	let owner_ip = src_canon;
+	let dev = ip_map[src_canon];
+	if (!dev && ip_map[dst_canon]) {
+		owner_ip = dst_canon;
+		dev = ip_map[dst_canon];
 	}
-	let is_router = !dev && (router_ips[src_ip] || src_ip == '127.0.0.1' || src_ip == '::1');
+	let is_router = !dev && (router_ips[src_canon] || router_ips[dst_canon]);
 	let dev_key = is_router ? '__router__' : (dev ? dev.mac : owner_ip);
 	let dev_name = is_router ? '路由器自身' : (dev ? dev.name : owner_ip);
 	let dev_icon = is_router ? 'router' : (dev ? dev.icon : null);
@@ -260,7 +301,7 @@ for (let line = conntrack?.read('line'); length(line); line = conntrack.read('li
 	if (!agg) {
 		agg = {
 			key: dev_key,
-			ip: is_router ? (lan['ipv4-address']?.[0]?.address ?? src_ip) : owner_ip,
+			ip: is_router ? (lan['ipv4-address']?.[0]?.address ?? src_ip) : (dev?.ip ?? owner_ip),
 			mac: dev_mac,
 			name: dev_name,
 			icon: dev_icon,
@@ -279,7 +320,11 @@ for (let line = conntrack?.read('line'); length(line); line = conntrack.read('li
 	if (length(filter_ip)) {
 		if (filter_ip == '__router__') {
 			if (!is_router) continue;
-		} else if (src_ip != filter_ip && dst_ip != filter_ip && dev_mac != lc(filter_ip)) {
+		} else if (
+			src_canon != filter_ip_canon &&
+			dst_canon != filter_ip_canon &&
+			(!filter_mac || dev_mac != filter_mac)
+		) {
 			continue;
 		}
 	}
@@ -289,11 +334,16 @@ for (let line = conntrack?.read('line'); length(line); line = conntrack.read('li
 		continue;
 
 	let svc = dst_port != null ? guess_service(proto, dst_port) : null;
-	if (length(filter_q)) {
+	if (query_address) {
+		let src_matches = src_canon == query_address && (query_port == null || src_port == query_port);
+		let dst_matches = dst_canon == query_address && (query_port == null || dst_port == query_port);
+		if (!src_matches && !dst_matches)
+			continue;
+	} else if (length(filter_q)) {
 		let hay = lc(
-			dev_name + ' ' + src_ip + ':' + (src_port ?? '') + ' ' +
-			dst_ip + ':' + (dst_port ?? '') + ' ' + proto + ' ' +
-			(svc ?? '') + ' ' + (dev_mac ?? '')
+			dev_name + ' ' + format_display_ip(src_ip) + ':' + (src_port ?? '') + ' ' +
+			format_display_ip(dst_ip) + ':' + (dst_port ?? '') + ' ' + proto + ' ' +
+			(svc ?? '') + ' ' + (dev_mac ?? '') + ' ' + src_ip + ' ' + dst_ip
 		);
 		if (index(hay, filter_q) < 0)
 			continue;
@@ -332,13 +382,26 @@ let devices_ranked = values(by_device);
 sort(devices_ranked, (a, b) => b.count - a.count);
 
 sort(entries, compare_entries);
+let top_devices = slice(devices_ranked, 0, 24);
+for (let device in top_devices) {
+	device.ip = format_display_ip(device.ip);
+	if (!device.mac && !device.is_router)
+		device.name = format_display_ip(device.name);
+}
+let top_entries = slice(entries, 0, limit);
+for (let entry in top_entries) {
+	entry.src_ip = format_display_ip(entry.src_ip);
+	entry.dst_ip = format_display_ip(entry.dst_ip);
+	if (!entry.device_mac && !entry.is_router)
+		entry.device_name = format_display_ip(entry.device_name);
+}
 
 print({
 	time: time(),
 	available: conntrack != null,
 	summary,
-	devices: slice(devices_ranked, 0, 24),
+	devices: top_devices,
 	matched,
 	limit,
-	entries: slice(entries, 0, limit)
+	entries: top_entries
 }, '\n');

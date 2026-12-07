@@ -139,6 +139,16 @@ function formatLastSeen(ts, nowSec) {
 
 function guessDeviceIcon(name) {
 	var s = String(name || '').toLowerCase();
+	if (/camera|webcam|doorbell|reolink|hikvision/.test(s))
+		return 'camera';
+	if (/printer|laserjet|deskjet/.test(s))
+		return 'printer';
+	if (/air[- ]?conditioner|\bhvac\b/.test(s))
+		return 'ac';
+	if (/docker|podman|proxmox|virtualbox/.test(s))
+		return 'docker';
+	if (/router|openwrt|immortalwrt|mesh/.test(s))
+		return 'router';
 	if (/tv|appletv|mitv|sony|lg|bravia|roku|firetv|chromecast/.test(s))
 		return 'tv';
 	if (/ps5|ps4|playstation|xbox|switch|nintendo|steamdeck/.test(s))
@@ -151,8 +161,10 @@ function guessDeviceIcon(name) {
 		return 'nas';
 	if (/soundbox|homepod|echo|speaker|xiaoai|mi?ai/.test(s))
 		return 'speaker';
-	if (/lumi|aqara|mijia|yeelight|camera|plug|sensor|esp|tuya|iot|smart/.test(s))
+	if (/lumi|aqara|mijia|yeelight|plug|sensor|esp|tuya|iot|smart/.test(s))
 		return 'iot';
+	if (/desktop|imac|workstation|\bpc\b/.test(s))
+		return 'desktop';
 	if (/mac|imac|macbook|pc|desktop|laptop|win|thinkpad|ubuntu|linux|book/.test(s))
 		return 'laptop';
 	return 'devices';
@@ -288,6 +300,14 @@ function createTrafficChart(container) {
 	add(container, [svg, tooltip]);
 
 	var X0 = 58, X1 = 706, W = X1 - X0, Y0 = 18, Y1 = 178, H = Y1 - Y0;
+
+	function axisLabels(max, format) {
+		var labels = [max, max * 0.75, max * 0.5, max * 0.25, 0].map(format);
+		var longest = Math.max.apply(null, labels.map(function(label) { return label.length; }));
+		X0 = Math.max(58, longest * 7 + 9);
+		W = X1 - X0;
+		return labels;
+	}
 
 	// Build reusable defs & layers
 	var defs = svgNode('defs');
@@ -462,6 +482,7 @@ function createTrafficChart(container) {
 			if (r[1] > peak) peak = r[1];
 		});
 		var maxBytes = niceByteCeiling(peak);
+		var labelsY = axisLabels(maxBytes, formatAxisBytes);
 
 		for (var i = 0; i < 5; i++) {
 			var y = Y0 + (i / 4) * H;
@@ -469,9 +490,8 @@ function createTrafficChart(container) {
 				x1: X0, x2: X1, y1: y.toFixed(1), y2: y.toFixed(1),
 				stroke: 'var(--mf-border)', 'stroke-dasharray': i === 4 ? '' : '3,3', 'stroke-width': 1
 			}));
-			var val = maxBytes * (1 - i / 4);
 			var yt = svgNode('text', { x: X0 - 8, y: (y + 4).toFixed(1), 'font-size': 11, 'text-anchor': 'end', fill: 'var(--mf-muted)' });
-			yt.textContent = formatAxisBytes(val);
+			yt.textContent = labelsY[i];
 			axisLayer.appendChild(yt);
 		}
 
@@ -608,6 +628,11 @@ function createTrafficChart(container) {
 		state.start = start;
 		state.end = end;
 		state.max = max;
+		var labelsY = axisLabels(max, function(mbps) {
+			if (max >= 1000)
+				return String(Math.round(mbps / 10) / 100) + ' Gbps';
+			return (max <= 2 ? mbps.toFixed(1) : Math.round(mbps)) + ' Mbps';
+		});
 
 		// Horizontal dashed grid + Y labels
 		for (var i = 0; i < 5; i++) {
@@ -621,10 +646,8 @@ function createTrafficChart(container) {
 				'stroke-dasharray': i === 4 ? '' : '3,3',
 				'stroke-width': 1
 			}));
-			var labelVal = max * (1 - i / 4);
-			var labelText = (max <= 2 ? labelVal.toFixed(1) : Math.round(labelVal)) + ' Mbps';
 			var t = svgNode('text', { x: X0 - 8, y: (y + 4).toFixed(1), 'font-size': 11, 'text-anchor': 'end', fill: 'var(--mf-muted)' });
-			t.textContent = labelText;
+			t.textContent = labelsY[i];
 			axisLayer.appendChild(t);
 		}
 
@@ -1641,7 +1664,7 @@ function mount(root, api) {
 				entry.accessType = accessKind;
 				entry.accessIcoWrap.replaceChildren(icon(accessKind, 'mf-acc-svg'));
 			}
-			var accessLabel = isWifi ? rawAccess.replace(/^Wi-Fi\s*·?\s*/i, '') : (isHist ? '历史记录' : '有线');
+			var accessLabel = isWifi ? (rawAccess.replace(/^Wi-Fi\s*·?\s*/i, '') || 'Wi-Fi') : (isHist ? '历史记录' : '有线');
 			setText(entry.accessText, accessLabel);
 			entry.accessText.parentNode.title = d.client.signal != null
 				? (rawAccess + ' · 信号 ' + d.client.signal + ' dBm')
