@@ -162,9 +162,9 @@ jobs:
         echo "- 无线驱动: 上游 MediaTek MTWiFi 驱动与 mtwifi-cfg" >> release.txt
         echo "- 硬件加速: MediaTek 双 PPE 硬件 NAT" >> release.txt
         echo "- 硬件流控: 联发科硬件 QoS (luci-app-eqos-mtk)" >> release.txt
-        echo "- 后台地址: 192.168.1.1" >> release.txt
+        echo "- 后台地址: 192.168.124.1" >> release.txt
         echo "- 登录用户名: root" >> release.txt
-        echo "- 登录密码: 无密码" >> release.txt
+        echo "- 登录密码: 已预置初始密码" >> release.txt
         echo "status=success" >> $GITHUB_OUTPUT
 
     - name: Upload firmware to release

@@ -324,6 +324,9 @@ mediatek_setup_macs()
 board_config_update
 board=$(board_name)
 mediatek_setup_interfaces $board
+if [ "$board" = h3c,nx30pro ]; then
+	ucidef_set_interface lan ipaddr "192.168.124.1"
+fi
 mediatek_setup_macs $board
 board_config_flush
 
