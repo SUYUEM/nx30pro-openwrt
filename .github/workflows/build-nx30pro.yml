@@ -13,9 +13,6 @@ on:
     paths-ignore:
       - README.md
       - .github/workflows/build-nx30pro.yml
-      - .github/workflows/build-nx30pro-25.12.yml
-      - configs/mt7981-nx30pro-25.12.config
-      - firmware/nx30pro-25.12/**
 
 concurrency:
   group: nx30pro-21.02-${{ github.ref }}
