@@ -31,7 +31,11 @@ def prepare_factory_defaults(buildroot):
     dnsmasq_init = buildroot / "package/network/services/dnsmasq/files/dnsmasq.init"
     hostname_lookup = 'routername="$( uci_get system @system[0] hostname $routerstub )"'
     update(dnsmasq_init, {hostname_lookup: hostname_lookup + '\n\t\troutername="${routername// /-}"'})
-    system_view = buildroot / "feeds/luci/modules/luci-mod-system/htdocs/luci-static/resources/view/system/system.js"
+    luci = buildroot / "feeds/luci/modules"
+    update(luci / "luci-base/root/etc/config/luci", {
+        "option mediaurlbase /luci-static/bootstrap": "option mediaurlbase /luci-static/maofan",
+    })
+    system_view = luci / "luci-mod-system/htdocs/luci-static/resources/view/system/system.js"
     update(system_view, {"o.datatype = 'hostname';": f'''o.datatype = "or(hostname,'{FACTORY_HOSTNAME}')";'''})
 
 

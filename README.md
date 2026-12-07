@@ -12,7 +12,7 @@
 | 代理与远程管理 | Honk（`stockalloc` 小内存版，内置 doona-lite / doona 与 Clash API）、WireGuard、ZeroTier、Tinyproxy |
 | 小内存与系统工具 | `zram-swap` 内存压缩、RAM 释放（`luci-app-ramfree`）、APK 软件包管理、Web 终端（`ttyd`） |
 
-NX 主题和仪表盘沿用 MaoFan 的新版 ucode 实现。在 LuCI 的 **系统 → 系统 → 语言和界面** 选择 **NX**。进入 **NX 仪表盘 → 连接数 → 查看明细**，可按终端、TCP／UDP 或连接状态筛选，也可搜索设备名、IP 或端口。启用硬件卸载后，conntrack 可能只记录部分连接。 [MaoFan 上游](https://github.com/SUYUEM/luci-theme-maofan/tree/83856ed270a5747fe1d4b08844e6bdce694c590f)
+25.12 新安装和恢复出厂后默认使用 NX 主题。在 LuCI 的 **系统 → 系统 → 语言和界面 → 主题**，可随时选择 **NX** 或 **Bootstrap**，然后保存并应用。进入 **主页 → 连接数 → 查看明细**，可按终端、TCP／UDP 或连接状态筛选，也可搜索设备名、IP 或端口。启用硬件卸载后，conntrack 可能只记录部分连接。 [MaoFan 上游](https://github.com/SUYUEM/luci-theme-maofan/tree/83856ed270a5747fe1d4b08844e6bdce694c590f)
 
 采集和壁纸设置保存在 `/etc/config/maofan`，修改后可运行 `/etc/init.d/maofan-collector restart`。登录页按本地壁纸、缓存的 Bing 每日壁纸、内置渐变的顺序选择背景。本地图片放入 `/www/luci-static/maofan/background/`，支持 JPG、PNG 和 WebP。也可用 `wallpaper_mode` 选择 `local`、`gradient` 或 `custom`，自定义模式通过 `wallpaper_url` 设置图片地址。
 
