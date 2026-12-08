@@ -19,6 +19,9 @@
 	local node = disp.context.dispatched or {}
 	local current_path = disp.context.path or disp.context.requestpath or {}
 	local page = node.title and translate(node.title) or ""
+	local section = current_path[2] and disp.lookup("admin/" .. current_path[2])
+	local section_title = type(section) == "table" and section.title and translate(section.title) or ""
+	local account = disp.context.authuser
 	local title = board.hostname or "?"
 	if page ~= "" then
 		title = title .. " - " .. page
@@ -31,22 +34,24 @@
 	<head>
 		<meta charset="utf-8">
 		<title><%=pcdata(title)%> · NX</title>
-		<meta name="viewport" content="width=device-width, initial-scale=1.0">
+		<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 		<script>
 			(function() {
+				var mode;
 				try {
-					var mode = localStorage.getItem('maofan-mode') || 'auto';
-					var dark = mode === 'dark' || (mode === 'auto' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
-					document.documentElement.setAttribute('data-darkmode', String(!!dark));
+					mode = localStorage.getItem('maofan-mode');
 					if (localStorage.getItem('maofan-sidebar') === 'collapsed')
 						document.documentElement.setAttribute('data-sidebar', 'collapsed');
 				} catch (e) {}
+				var followsSystem = mode !== 'dark' && mode !== 'light';
+				var dark = mode === 'dark' || (followsSystem && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+				document.documentElement.setAttribute('data-darkmode', String(!!dark));
 			})();
 		</script>
 		<link rel="stylesheet" href="<%=pcdata(media)%>/../bootstrap/cascade.css">
-		<link rel="stylesheet" href="<%=pcdata(media)%>/palette.css?v=1">
-		<link rel="stylesheet" href="<%=pcdata(media)%>/cascade.css?v=1.0.0-nx4">
-		<link rel="icon" href="<%=pcdata(media)%>/nx-golden-dragon.png" type="image/png" sizes="64x64">
+		<link rel="stylesheet" href="<%=pcdata(media)%>/palette.css?v=nx5">
+		<link rel="stylesheet" href="<%=pcdata(media)%>/cascade.css?v=nx5">
+		<link rel="icon" href="<%=pcdata(media)%>/nx-xf.ico" sizes="16x16 32x32 48x48">
 		<% if node.css then %>
 		<link rel="stylesheet" href="<%=pcdata(resource)%>/<%=pcdata(node.css)%>">
 		<% end %>
@@ -59,20 +64,24 @@
 	<body class="lang_<%=pcdata(lang)%> <%=pcdata(page)%>" data-page="<%=pcdata(table.concat(current_path, '-'))%>" data-nx-page-url="<%=pcdata(disp.build_url(unpack(current_path)))%>">
 		<% if not blank_page then %>
 	<a class="nx-skip-link" href="#maincontent"><%:Skip to content%></a>
-		<header>
+		<header id="nx-navigation">
+			<button type="button" id="mf-menu-toggle" class="btn" aria-controls="topmenu mf-theme-toggle" aria-expanded="false" aria-label="打开菜单">
+				<svg class="nx-menu-open-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"></path></svg>
+				<svg class="nx-menu-close-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"></path></svg>
+			</button>
 			<a class="brand mf-brand-wordmark" href="<%=pcdata(url('admin'))%>" title="NX 管理首页" aria-label="<%=pcdata(brand_title)%> · 管理首页">
-				<span class="mf-brand-wrap">
+				<img class="mf-brand-icon" src="<%=pcdata(media)%>/nx-xf.png" width="40" height="40" alt="">
+				<span class="mf-brand-text">
 					<span class="mf-brand-name"><%=pcdata(brand_title)%></span>
-					<span class="mf-brand-pill" aria-hidden="true">
-						<img class="mf-brand-mascot" src="<%=pcdata(media)%>/nx-golden-dragon.png" alt="">
-					</span>
+					<span class="mf-brand-caption">路由器管理</span>
 				</span>
 			</a>
-			<button type="button" id="mf-menu-toggle" class="btn" aria-controls="topmenu" aria-expanded="false">菜单</button>
 			<ul class="nav" id="topmenu" aria-label="管理菜单" style="display:none"></ul>
-			<div id="indicators" class="pull-right"></div>
 			<div class="mf-sidebar-foot">
-				<div id="mf-theme-toggle" class="mf-mode-switch" role="group" aria-label="深浅模式切换">
+				<div id="mf-theme-toggle" class="mf-mode-switch" role="group" aria-label="外观">
+					<button type="button" class="mf-mode-btn" data-mode="auto" title="跟随系统" aria-label="跟随系统">
+						<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"></rect><path d="M8 21h8m-4-4v4"></path></svg>
+					</button>
 					<button type="button" class="mf-mode-btn" data-mode="light" title="浅色模式" aria-label="浅色模式">
 						<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path></svg>
 					</button>
@@ -85,6 +94,22 @@
 				</button>
 			</div>
 		</header>
+		<div class="nx-topbar">
+			<nav class="nx-location" aria-label="当前位置">
+				<% if section_title ~= "" and section_title ~= page then %>
+				<span><%=pcdata(section_title)%></span>
+				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"></path></svg>
+				<% end %>
+				<span aria-current="page"><%=pcdata(page ~= "" and page or brand_title)%></span>
+			</nav>
+			<div id="indicators"></div>
+			<% if type(account) == "string" and account ~= "" then %>
+			<span class="nx-account">
+				<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3"></circle><path d="M5 20v-1a7 7 0 0 1 14 0v1"></path></svg>
+				<%=pcdata(account)%>
+			</span>
+			<% end %>
+		</div>
 		<div id="maincontent" class="container" role="main" tabindex="-1">
 			<% if sys.process.info("uid") == 0 and sys.user.getuser("root") and not sys.user.getpasswd("root") then %>
 			<div class="alert-message warning nx-admin-notice" role="status">

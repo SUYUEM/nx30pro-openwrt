@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import { connect } from 'ubus';
 import { cursor } from 'uci';
 import { canon_ip, expand_ipv6, format_display_ip } from './iputil.uc';
+import { read_counter, traffic_count } from './telemetry.uc';
 
 const bus = connect();
 const cfg = cursor();
@@ -35,11 +36,6 @@ function command(cmd) {
 	}
 	p.close();
 	return out;
-}
-
-function num(path) {
-	let v = fs.readfile(path);
-	return v == null ? null : +trim(v);
 }
 
 // Parse optional JSON filter params from rpcd stdin
@@ -153,12 +149,12 @@ for (let iface in router_ifaces) {
 }
 
 for (let line in split(command('ip neigh show 2>/dev/null'), '\n')) {
-	let m = match(line, /^([0-9a-fA-F:.]+) dev ([A-Za-z0-9_.:-]+).*lladdr ([0-9a-fA-F:]{17}) /);
+	let m = match(line, /^([0-9a-fA-F:.]+) dev ([A-Za-z0-9_.:-]+).*lladdr ([0-9a-fA-F:]{17}).* (REACHABLE|STALE|DELAY|PROBE|PERMANENT)/);
 	if (!m || m[2] != lan.l3_device)
 		continue;
 	let ip = m[1], lmac = lc(m[3]);
 	let k = canon_ip(ip);
-	if (length(k) && !ip_map[k]) {
+	if (length(k)) {
 		let cust = custom_by_mac[lmac];
 		let hint_name = hints[lmac]?.name ?? hints[uc(lmac)]?.name ?? null;
 		ip_map[k] = { ip: format_display_ip(ip), mac: lmac, name: cust?.name ?? hint_name ?? lmac, icon: cust?.icon ?? null };
@@ -202,7 +198,7 @@ function state_group(proto, raw_state, assured) {
 let conntrack = fs.open('/proc/net/nf_conntrack', 'r');
 let summary = {
 	total: 0,
-	max: num('/proc/sys/net/netfilter/nf_conntrack_max') ?? 0,
+	max: read_counter('/proc/sys/net/netfilter/nf_conntrack_max'),
 	tcp: 0,
 	tcp_established: 0,
 	tcp_closing: 0,
@@ -221,7 +217,8 @@ function priority(group) {
 }
 
 function compare_entries(a, b) {
-	return priority(b.state_group) - priority(a.state_group) || b.bytes - a.bytes || b.timeout - a.timeout;
+	return priority(b.state_group) - priority(a.state_group) ||
+		(b.bytes ?? -1) - (a.bytes ?? -1) || b.timeout - a.timeout;
 }
 
 for (let line = conntrack?.read('line'); length(line); line = conntrack.read('line')) {
@@ -239,7 +236,7 @@ for (let line = conntrack?.read('line'); length(line); line = conntrack.read('li
 	}
 
 	let src_ip = null, dst_ip = null, src_port = null, dst_port = null;
-	let total_bytes = 0, total_pkts = 0, assured = false;
+	let total_bytes = null, total_pkts = null, assured = false;
 
 	for (let i = idx; i < length(tokens); i++) {
 		let tok = tokens[i];
@@ -260,10 +257,15 @@ for (let line = conntrack?.read('line'); length(line); line = conntrack.read('li
 			src_port = +v;
 		else if (k == 'dport' && dst_port == null)
 			dst_port = +v;
-		else if (k == 'bytes')
-			total_bytes += (+v || 0);
-		else if (k == 'packets')
-			total_pkts += (+v || 0);
+		else if (k == 'bytes' || k == 'packets') {
+			let count = traffic_count(v);
+			if (count == null)
+				continue;
+			if (k == 'bytes')
+				total_bytes = (total_bytes ?? 0) + count;
+			else
+				total_pkts = (total_pkts ?? 0) + count;
+		}
 	}
 
 	if (!src_ip || !dst_ip)
@@ -286,11 +288,11 @@ for (let line = conntrack?.read('line'); length(line); line = conntrack.read('li
 	let src_canon = canon_ip(src_ip);
 	let dst_canon = canon_ip(dst_ip);
 	let owner_ip = src_canon;
-	let dev = ip_map[src_canon];
-	if (!dev && ip_map[dst_canon]) {
+	let src_dev = ip_map[src_canon];
+	let dst_dev = ip_map[dst_canon];
+	let dev = src_dev ?? dst_dev;
+	if (!src_dev && dst_dev)
 		owner_ip = dst_canon;
-		dev = ip_map[dst_canon];
-	}
 	let is_router = !dev && (router_ips[src_canon] || router_ips[dst_canon]);
 	let dev_key = is_router ? '__router__' : (dev ? dev.mac : owner_ip);
 	let dev_name = is_router ? '路由器自身' : (dev ? dev.name : owner_ip);
@@ -323,7 +325,7 @@ for (let line = conntrack?.read('line'); length(line); line = conntrack.read('li
 		} else if (
 			src_canon != filter_ip_canon &&
 			dst_canon != filter_ip_canon &&
-			(!filter_mac || dev_mac != filter_mac)
+			(!filter_mac || (src_dev?.mac != filter_mac && dst_dev?.mac != filter_mac))
 		) {
 			continue;
 		}
@@ -350,7 +352,8 @@ for (let line = conntrack?.read('line'); length(line); line = conntrack.read('li
 	}
 
 	matched++;
-	if (cutoff && (priority(cutoff.state_group) - priority(grp) || cutoff.bytes - total_bytes || cutoff.timeout - timeout) > 0)
+	if (cutoff && (priority(cutoff.state_group) - priority(grp) ||
+	    (cutoff.bytes ?? -1) - (total_bytes ?? -1) || cutoff.timeout - timeout) > 0)
 		continue;
 	push(entries, {
 		proto,

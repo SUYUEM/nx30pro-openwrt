@@ -34,7 +34,9 @@ function ipStatus(wan, nat, now) {
 		return { kind: 'muted', text: 'WAN IPv4 未连接' };
 	if (!nat || !nat.public_ip)
 		return { kind: 'muted', text: '尚未检测公网 IPv4' };
-	if (nat.wan_ip !== wan.ip || nat.device !== wan.device || now - nat.time > 86400)
+	if (nat.wan_ip !== wan.ip || nat.device !== wan.device ||
+		!Number.isFinite(now) || !Number.isFinite(nat.time) || nat.time <= 0 ||
+		nat.time > now || now - nat.time > 86400)
 		return { kind: 'muted', text: '检测结果已过期，请重新检测' };
 	if (wan.ip === nat.public_ip && public4(wan.ip))
 		return { kind: 'ok', text: '拥有公网 IPv4' };
@@ -45,7 +47,8 @@ function ipStatus(wan, nat, now) {
 
 function delta(now, before, seconds, maxWindow) {
 	var limit = maxWindow == null ? 35 : maxWindow;
-	if (!Number.isFinite(now) || !Number.isFinite(before) || !Number.isFinite(seconds) || seconds <= 0 || seconds > limit || now < before)
+	if (!Number.isFinite(now) || !Number.isFinite(before) || before < 0 ||
+		!Number.isFinite(seconds) || seconds <= 0 || seconds > limit || now < before)
 		return null;
 	return (now - before) / seconds;
 }
@@ -60,27 +63,23 @@ function cpu(now, before) {
 	return total > 0 ? 100 * (1 - (d[3] + (d[4] || 0)) / total) : null;
 }
 
+function nonNegativeNumber(value) {
+	if (typeof value === 'string' && value.trim())
+		value = Number(value);
+	return Number.isFinite(value) && value >= 0 ? value : null;
+}
+
 function normalizeSample(pt) {
-	if (Array.isArray(pt) && pt.length >= 3) {
-		var t = Number(pt[0]);
-		var rx = pt[1] == null ? null : Number(pt[1]);
-		var tx = pt[2] == null ? null : Number(pt[2]);
-		if (!Number.isFinite(t))
-			return null;
-		return {
-			time: t,
-			rx: Number.isFinite(rx) ? rx : null,
-			tx: Number.isFinite(tx) ? tx : null
-		};
-	}
-	if (pt && typeof pt === 'object' && Number.isFinite(Number(pt.time))) {
-		return {
-			time: Number(pt.time),
-			rx: pt.rx == null || !Number.isFinite(Number(pt.rx)) ? null : Number(pt.rx),
-			tx: pt.tx == null || !Number.isFinite(Number(pt.tx)) ? null : Number(pt.tx)
-		};
-	}
-	return null;
+	if (!pt || typeof pt !== 'object')
+		return null;
+	var t = nonNegativeNumber(Array.isArray(pt) ? pt[0] : pt.time);
+	if (t == null || t === 0)
+		return null;
+	return {
+		time: t,
+		rx: nonNegativeNumber(Array.isArray(pt) ? pt[1] : pt.rx),
+		tx: nonNegativeNumber(Array.isArray(pt) ? pt[2] : pt.tx)
+	};
 }
 
 function mergeHistory(existing, incoming, now, maxAge) {
@@ -90,13 +89,13 @@ function mergeHistory(existing, incoming, now, maxAge) {
 
 	(existing || []).forEach(function(item) {
 		var s = normalizeSample(item);
-		if (s && s.time >= cutoff && s.time <= now + 10)
+		if (s && s.time >= cutoff && s.time <= now)
 			byTime[s.time] = s;
 	});
 
 	(incoming || []).forEach(function(item) {
 		var s = normalizeSample(item);
-		if (s && s.time >= cutoff && s.time <= now + 10)
+		if (s && s.time >= cutoff && s.time <= now)
 			byTime[s.time] = s;
 	});
 
@@ -107,7 +106,7 @@ function mergeHistory(existing, incoming, now, maxAge) {
 }
 
 function rateParts(v) {
-	if (v == null || !Number.isFinite(v))
+	if (!Number.isFinite(v) || v < 0)
 		return { num: '—', unit: '' };
 	var n = v * 8;
 	if (n >= 1e9)
@@ -125,7 +124,7 @@ function rate(v) {
 }
 
 function bytes(v) {
-	if (v == null || !Number.isFinite(v))
+	if (!Number.isFinite(v) || v < 0)
 		return '—';
 	if (v >= 1073741824)
 		return (v / 1073741824).toFixed(1) + ' GB';

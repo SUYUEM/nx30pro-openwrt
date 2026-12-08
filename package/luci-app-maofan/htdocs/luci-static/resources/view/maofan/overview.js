@@ -92,7 +92,7 @@ return view.extend({
 				wireless: (typeof L !== 'undefined' && L.url) ? L.url('admin/network/wireless') : '/cgi-bin/luci/admin/network/wireless',
 				network: (typeof L !== 'undefined' && L.url) ? L.url('admin/network/network') : '/cgi-bin/luci/admin/network/network',
 				firewall: (typeof L !== 'undefined' && L.url) ? L.url('admin/network/firewall') : '/cgi-bin/luci/admin/network/firewall',
-				syslog: (typeof L !== 'undefined' && L.url) ? L.url('admin/status/syslog') : '/cgi-bin/luci/admin/status/syslog',
+				syslog: (typeof L !== 'undefined' && L.url) ? L.url('admin/status/logs/syslog') : '/cgi-bin/luci/admin/status/logs/syslog',
 				software: (typeof L !== 'undefined' && L.url) ? L.url('admin/system/opkg') : '/cgi-bin/luci/admin/system/opkg'
 			},
 			nat: nat,

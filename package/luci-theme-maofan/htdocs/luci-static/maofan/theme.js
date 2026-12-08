@@ -1,21 +1,13 @@
 (function() {
 	'use strict';
 
-	// Clear stale LuCI sessionStorage menu cache when theme version changes
-	var THEME_VER = '1.0.0-nx2';
-	try {
-		if (localStorage.getItem('maofan-menu-ver') !== THEME_VER) {
-			sessionStorage.removeItem('luci-session-store');
-			localStorage.setItem('maofan-menu-ver', THEME_VER);
-		}
-	} catch (e) {}
-
 	var root = document.documentElement;
 	var modeWrap = document.getElementById('mf-theme-toggle');
 	var collapseBtn = document.getElementById('mf-sidebar-toggle');
 	var nav = document.getElementById('topmenu');
 	var mobile = document.getElementById('mf-menu-toggle');
 	var sysDarkQuery = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+	var modeButtons = modeWrap ? Array.from(modeWrap.querySelectorAll('[data-mode]')) : [];
 
 	function getSysDark() {
 		return !!(sysDarkQuery && sysDarkQuery.matches);
@@ -35,22 +27,11 @@
 		var isDark = curMode === 'dark' ? true : (curMode === 'light' ? false : getSysDark());
 		root.setAttribute('data-darkmode', String(isDark));
 		root.setAttribute('data-theme-mode', curMode);
-		if (!modeWrap)
-			return;
-		var lightBtn = modeWrap.querySelector('[data-mode="light"]');
-		var darkBtn = modeWrap.querySelector('[data-mode="dark"]');
-		if (lightBtn && darkBtn) {
-			lightBtn.classList.toggle('is-active', !isDark);
-			darkBtn.classList.toggle('is-active', isDark);
-			lightBtn.setAttribute('aria-pressed', String(!isDark));
-			darkBtn.setAttribute('aria-pressed', String(isDark));
-		}
-		var sysIsDark = getSysDark();
-		if (curMode === 'auto') {
-			modeWrap.title = (isDark ? '深色模式' : '浅色模式') + '（跟随系统）';
-		} else {
-			modeWrap.title = (isDark ? '深色模式' : '浅色模式') + '（手动，点' + (sysIsDark ? '深色' : '浅色') + '恢复跟随系统）';
-		}
+		modeButtons.forEach(function(btn) {
+			var active = btn.dataset.mode === curMode;
+			btn.classList.toggle('is-active', active);
+			btn.setAttribute('aria-pressed', String(active));
+		});
 	}
 
 	applyMode(curMode);
@@ -65,6 +46,28 @@
 		else if (sysDarkQuery.addListener)
 			sysDarkQuery.addListener(onSysChange);
 	}
+
+	if (modeWrap) {
+		modeWrap.addEventListener('click', function(ev) {
+			var button = ev.target.closest('[data-mode]');
+			if (!button)
+				return;
+			applyMode(button.dataset.mode);
+			try { localStorage.setItem('maofan-mode', curMode); } catch (e) {}
+		});
+	}
+
+	if (!nav)
+		return;
+
+	// Clear stale LuCI menu cache on upgrade.
+	var THEME_VER = 'nx5';
+	try {
+		if (localStorage.getItem('maofan-menu-ver') !== THEME_VER) {
+			sessionStorage.removeItem('luci-session-store');
+			localStorage.setItem('maofan-menu-ver', THEME_VER);
+		}
+	} catch (e) {}
 
 	function isCollapsed() {
 		return root.getAttribute('data-sidebar') === 'collapsed';
@@ -98,40 +101,17 @@
 		});
 	}
 
-	if (modeWrap) {
-		modeWrap.addEventListener('click', function(ev) {
-			var wantDark;
-			if (isCollapsed() && window.innerWidth > 800) {
-				wantDark = root.getAttribute('data-darkmode') !== 'true';
-			} else {
-				var btn = ev.target.closest('[data-mode]');
-				wantDark = btn
-					? btn.getAttribute('data-mode') === 'dark'
-					: root.getAttribute('data-darkmode') !== 'true';
-			}
-			// Smart auto-follow: choosing the opposite of system overrides manually;
-			// switching back to match the system automatically restores system-following.
-			var sysIsDark = getSysDark();
-			var nextMode = (wantDark === sysIsDark) ? 'auto' : (wantDark ? 'dark' : 'light');
-			applyMode(nextMode);
-			try {
-				if (nextMode === 'auto')
-					localStorage.removeItem('maofan-mode');
-				else
-					localStorage.setItem('maofan-mode', nextMode);
-			} catch (e) {}
-		});
+	var desktopQuery = window.matchMedia ? window.matchMedia('(min-width: 801px)') : null;
+	function isDesktop() {
+		return desktopQuery ? desktopQuery.matches : window.innerWidth > 800;
 	}
-
-	if (!nav)
-		return;
 	var currentPath = new URL(document.body.dataset.nxPageUrl || location.href, location.href).pathname.replace(/\/+$/, '');
 
 	var icons = {
-		home: 'M3 10l9-7 9 7M5 9v12h14V9M9 21v-7h6v7',
+		home: 'M5 3h4a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm10 0h4a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM5 13h4a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2zm10 0h4a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2z',
 		status: 'M3 12h4l3-7 4 14 3-7h4',
-		system: 'M5 4h14v5H5zM5 15h14v5H5zM8 6.5h.1M8 17.5h.1',
-		services: 'M12 3l3 5 6 1-4 5 1 7-6-3-6 3 1-7-4-5 6-1z',
+		system: 'M4 6h5m4 0h7M4 12h10m4 0h2M4 18h2m4 0h10M9 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0m5 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0m-8 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0',
+		services: 'M12 3 3 8l9 5 9-5zM3 12l9 5 9-5M3 16l9 5 9-5',
 		network: 'M9 3h6v6H9zM3 15h6v6H3zM15 15h6v6h-6zM12 9v3M6 15v-3h12v3',
 		nas: 'M4 3h16v18H4zM4 9h16M4 15h16M8 6h.1M8 12h.1M8 18h.1',
 		vpn: 'M12 3l8 3v6c0 5-8 9-8 9s-8-4-8-9V6zM9 12l2 2 4-4',
@@ -211,9 +191,13 @@
 			var label = a.textContent.replace(/&darr;|↓/g, '').trim();
 			a.textContent = '';
 			if (li.parentElement === nav) {
-				a.appendChild(createIcon(icons[identifyLabel(a, label)] || icons.generic));
-				if (label)
+				var kind = identifyLabel(a, label);
+				a.appendChild(createIcon(icons[kind] || icons.generic));
+				li.classList.toggle('nx-nav-logout', kind === 'logout');
+				if (label) {
 					a.setAttribute('title', label);
+					a.setAttribute('aria-label', label);
+				}
 			}
 			var text = document.createElement('span');
 			text.className = 'mf-nav-label';
@@ -251,7 +235,7 @@
 			return;
 		event.preventDefault();
 		event.stopImmediatePropagation();
-		if (isCollapsed() && window.innerWidth > 800) {
+		if (isCollapsed() && isDesktop()) {
 			applySidebar(false);
 			try { localStorage.setItem('maofan-sidebar', 'expanded'); } catch (e) {}
 			Array.from(li.parentElement.children).forEach(function(sibling) {
@@ -285,6 +269,11 @@
 			event.target.click();
 		}
 		if (event.key === 'Escape') {
+			if (mobile && root.getAttribute('data-nx-menu') === 'open') {
+				setMobileMenu(false);
+				mobile.focus();
+				return;
+			}
 			var li = event.target.closest('.mf-branch');
 			if (li) {
 				li.classList.remove('mf-open');
@@ -293,21 +282,39 @@
 					trigger.setAttribute('aria-expanded', 'false');
 					trigger.focus();
 				}
-			} else if (mobile && nav.classList.contains('mf-mobile-open')) {
-				nav.classList.remove('mf-mobile-open');
-				mobile.setAttribute('aria-expanded', 'false');
-				mobile.focus();
 			}
 		}
 	});
 
+	function setMobileMenu(open) {
+		if (open)
+			root.setAttribute('data-nx-menu', 'open');
+		else
+			root.removeAttribute('data-nx-menu');
+		mobile.setAttribute('aria-expanded', String(open));
+		mobile.setAttribute('aria-label', open ? '关闭菜单' : '打开菜单');
+	}
+
 	if (mobile) {
 		mobile.onclick = function() {
-			var open = nav.classList.toggle('mf-mobile-open');
-			mobile.setAttribute('aria-expanded', String(open));
+			setMobileMenu(root.getAttribute('data-nx-menu') !== 'open');
 		};
+		if (desktopQuery) {
+			var closeOnDesktop = function(event) {
+				if (event.matches)
+					setMobileMenu(false);
+			};
+			if (desktopQuery.addEventListener)
+				desktopQuery.addEventListener('change', closeOnDesktop);
+			else if (desktopQuery.addListener)
+				desktopQuery.addListener(closeOnDesktop);
+		}
 	}
 
 	decorate();
-	new MutationObserver(decorate).observe(nav, { childList: true, subtree: true });
+	var observer = new MutationObserver(function() {
+		decorate();
+		observer.takeRecords();
+	});
+	observer.observe(nav, { childList: true, subtree: true });
 })();

@@ -119,8 +119,8 @@ function formatClock(unixSec, withSeconds) {
 }
 
 function formatLastSeen(ts, nowSec) {
-	if (!ts || !Number.isFinite(ts))
-		return '近期曾在线';
+	if (!Number.isFinite(ts) || ts <= 0 || ts > nowSec)
+		return '时间未知';
 	var diff = Math.max(0, (nowSec || Math.floor(Date.now() / 1000)) - ts);
 	var d = new Date(ts * 1000);
 	var hh = String(d.getHours()).padStart(2, '0');
@@ -292,8 +292,52 @@ function buildDetailText(client) {
 	return parts.join('　·　');
 }
 
+function currentWanRates(snapshot, previous) {
+	var unknown = { time: snapshot.time, rx: null, tx: null };
+	var wan = snapshot.wan;
+	if (!wan || wan.up !== true || !wan.device)
+		return unknown;
+
+	var current = snapshot.counters;
+	var sameDevice = previous && previous.wanUp && previous.wanDevice === wan.device &&
+		snapshot.uptime >= previous.uptime;
+	var before = sameDevice ? previous.counters : null;
+	if (!current || !Number.isFinite(current.rx) || current.rx < 0 ||
+		!Number.isFinite(current.tx) || current.tx < 0)
+		return unknown;
+
+	// A cached sample cannot bridge a link transition or a reset in the live counters.
+	if ((previous && !sameDevice) || (before && (current.rx < before.rx || current.tx < before.tx)))
+		return unknown;
+	var cached = snapshot.latest_rate;
+	var interval = snapshot.collector && snapshot.collector.interval;
+	var maxAge = Math.max(9, Math.min(30, Number.isFinite(interval) ? interval * 3 : 9));
+	var age = cached && Number.isFinite(cached.time) ? snapshot.time - cached.time : NaN;
+	if (age >= 0 && age <= maxAge && Number.isFinite(cached.rx) && cached.rx >= 0 &&
+		Number.isFinite(cached.tx) && cached.tx >= 0)
+		return { time: cached.time, rx: cached.rx, tx: cached.tx };
+
+	// The collector has a fractional monotonic clock. Only fall back to
+	// successive LuCI snapshots when its sample is unavailable.
+	var seconds = before ? snapshot.uptime - previous.uptime : 0;
+	var rx = core.delta(current.rx, before && before.rx, seconds);
+	var tx = core.delta(current.tx, before && before.tx, seconds);
+	if (rx != null && tx != null)
+		return { time: snapshot.time, rx: rx, tx: tx };
+	return unknown;
+}
+
+function deviceTotalsTime(accounting, now, uptime, maxAge) {
+	if (!Object.prototype.hasOwnProperty.call(accounting, 'totals_updated'))
+		return Number.isFinite(uptime) ? uptime : null;
+	var stamp = accounting.totals_updated;
+	return Number.isFinite(stamp) && stamp > 0 && stamp <= now && now - stamp <= maxAge ? stamp : null;
+}
+
 function createTrafficChart(container) {
-	var state = { mode: 'line', samples: [], seconds: 300, start: 0, end: 0, max: 10, hoverX: null, barSig: null };
+	var state = { mode: null, samples: [], seconds: 300, start: 0, end: 0, max: 10, hoverX: null, barSig: null };
+	var hoverFrame = null;
+	var hoverSample = null;
 	var svg = svgNode('svg', { viewBox: '0 0 720 218', role: 'img', class: 'mf-chart-svg' });
 	var tooltip = el('div', 'mf-chart-tip');
 	tooltip.style.display = 'none';
@@ -361,7 +405,7 @@ function createTrafficChart(container) {
 		var best = null;
 		var bestDist = Infinity;
 		state.samples.forEach(function(s) {
-			if (s.time < state.start || s.rx == null)
+			if (s.time < state.start || (s.rx == null && s.tx == null))
 				return;
 			var dist = Math.abs(s.time - targetTime);
 			if (dist < bestDist) {
@@ -373,6 +417,9 @@ function createTrafficChart(container) {
 			hideHover();
 			return;
 		}
+		if (best === hoverSample)
+			return;
+		hoverSample = best;
 		var px = X0 + ((best.time - state.start) / state.seconds) * W;
 		var yDown = calcY(best.rx);
 		var yUp = calcY(best.tx);
@@ -383,6 +430,8 @@ function createTrafficChart(container) {
 		dotDown.setAttribute('cy', yDown.toFixed(1));
 		dotUp.setAttribute('cx', px.toFixed(1));
 		dotUp.setAttribute('cy', yUp.toFixed(1));
+		dotDown.style.display = best.rx == null ? 'none' : '';
+		dotUp.style.display = best.tx == null ? 'none' : '';
 		hoverLayer.style.display = '';
 
 		tooltip.replaceChildren(
@@ -399,6 +448,7 @@ function createTrafficChart(container) {
 
 	function hideHover() {
 		state.hoverX = null;
+		hoverSample = null;
 		hoverLayer.style.display = 'none';
 		tooltip.style.display = 'none';
 	}
@@ -407,7 +457,12 @@ function createTrafficChart(container) {
 		if (state.mode !== 'line')
 			return;
 		state.hoverX = e.clientX;
-		updateHover(e.clientX);
+		if (hoverFrame == null)
+			hoverFrame = requestAnimationFrame(function() {
+				hoverFrame = null;
+				if (state.hoverX != null)
+					updateHover(state.hoverX);
+			});
 	});
 	svg.addEventListener('mouseleave', hideHover);
 
@@ -446,7 +501,7 @@ function createTrafficChart(container) {
 				var pair = hourly[h] || [0, 0];
 				var hh = String(h).padStart(2, '0');
 				var hhNext = String((h + 1) % 24).padStart(2, '0');
-				rows.push([pair[0] || 0, pair[1] || 0]);
+				rows.push(pair[0] > 0 || pair[1] > 0 ? pair : [null, null]);
 				labels.push(h % 3 === 0 || h === 23 ? (hh + ':00') : '');
 				tipTitles.push('今日 ' + hh + ':00 - ' + hhNext + ':00');
 			}
@@ -457,7 +512,7 @@ function createTrafficChart(container) {
 			for (var d = 0; d < 7; d++) {
 				var dp = daily[d] || [0, 0];
 				var ds = dates[d] || '';
-				rows.push([dp[0] || 0, dp[1] || 0]);
+				rows.push(dp[0] > 0 || dp[1] > 0 ? dp : [null, null]);
 				labels.push(d === 6 ? '今日' : (ds.length >= 10 ? ds.slice(5) : ds));
 				tipTitles.push(d === 6 && ds ? ('今日 · ' + ds.slice(5)) : (ds || ('第 ' + (d + 1) + ' 天')));
 			}
@@ -513,12 +568,16 @@ function createTrafficChart(container) {
 		function showSlot(idx, cx, rx, tx) {
 			hoverBg.setAttribute('x', (X0 + slotW * idx + 2).toFixed(1));
 			hoverBg.style.display = '';
-			tooltip.replaceChildren(
-				el('div', 'mf-tip-time', tipTitles[idx]),
-				add(el('div', 'mf-tip-row'), [el('i', 'mf-tip-dot down'), el('span', '', '下载'), el('strong', '', core.bytes(rx))]),
-				add(el('div', 'mf-tip-row'), [el('i', 'mf-tip-dot up'), el('span', '', '上传'), el('strong', '', core.bytes(tx))]),
-				add(el('div', 'mf-tip-row mf-tip-total'), [el('span', '', '全家合计'), el('strong', '', core.bytes(rx + tx))])
-			);
+			var title = el('div', 'mf-tip-time', tipTitles[idx]);
+			if (rx == null || tx == null)
+				tooltip.replaceChildren(title, el('div', 'mf-tip-row', '此时段没有可用记录'));
+			else
+				tooltip.replaceChildren(
+					title,
+					add(el('div', 'mf-tip-row'), [el('i', 'mf-tip-dot down'), el('span', '', '下载'), el('strong', '', core.bytes(rx))]),
+					add(el('div', 'mf-tip-row'), [el('i', 'mf-tip-dot up'), el('span', '', '上传'), el('strong', '', core.bytes(tx))]),
+					add(el('div', 'mf-tip-row mf-tip-total'), [el('span', '', '记录合计'), el('strong', '', core.bytes(rx + tx))])
+				);
 			tooltip.style.display = '';
 			var leftPct = (cx / 720) * 100;
 			tooltip.style.left = leftPct > 68 ? '' : (leftPct + '%');
@@ -529,8 +588,8 @@ function createTrafficChart(container) {
 		rows.forEach(function(pair, idx) {
 			var rx = pair[0], tx = pair[1];
 			var cx = X0 + slotW * (idx + 0.5);
-			var rxH = rx > 0 ? Math.max(3, (rx / maxBytes) * H) : 2;
-			var txH = tx > 0 ? Math.max(3, (tx / maxBytes) * H) : 2;
+			var rxH = rx > 0 ? Math.max(3, (rx / maxBytes) * H) : (rx === 0 ? 2 : 0);
+			var txH = tx > 0 ? Math.max(3, (tx / maxBytes) * H) : (tx === 0 ? 2 : 0);
 			var g = svgNode('g', { class: 'mf-bar-hover-slot' });
 
 			g.appendChild(svgNode('rect', {
@@ -580,7 +639,7 @@ function createTrafficChart(container) {
 
 		if (peak <= 0) {
 			var emptyNote = svgNode('text', { x: 380, y: 102, 'font-size': 12, 'text-anchor': 'middle', fill: 'var(--mf-muted)' });
-			emptyNote.textContent = mode === 'today' ? '今日按小时统计已启动，随家庭流量自动累积' : '近 7 天统计已启动，随家庭流量自动累积';
+			emptyNote.textContent = mode === 'today' ? '暂无今日流量记录' : '暂无近 7 天流量记录';
 			axisLayer.appendChild(emptyNote);
 		}
 
@@ -591,6 +650,8 @@ function createTrafficChart(container) {
 	}
 
 	function update(samples, seconds) {
+		if (state.mode === 'line' && state.samples === samples && state.seconds === seconds)
+			return;
 		state.mode = 'line';
 		state.barSig = null;
 		svg.onmouseleave = null;
@@ -603,7 +664,7 @@ function createTrafficChart(container) {
 		lineLayer.replaceChildren();
 		axisLayer.replaceChildren();
 
-		var valid = samples.filter(function(s) { return s.rx != null; });
+		var valid = samples.filter(function(s) { return s.rx != null || s.tx != null; });
 		if (!valid.length) {
 			var emptyText = svgNode('text', { x: 360, y: 108, 'font-size': 13, 'text-anchor': 'middle', fill: 'var(--mf-muted)' });
 			emptyText.textContent = '正在采集真实流量…';
@@ -744,12 +805,16 @@ function mount(root, api) {
 	var lastTickTime = 0;
 	var timer = null;
 	var latest = null;
+	var latestRates = { rx: null, tx: null };
 	var errorText = '';
+	var snapshotFailed = false;
 	var ui = null;
 	var rowMap = new Map();
 	var allDeviceList = [];
 	var portsSignature = null;
 	var radiosSignature = null;
+	var temperatureSignature = null;
+	var featuresSignature = null;
 	var selectedMac = null;
 	var connModal = null;
 	var deviceDrawer = null;
@@ -760,7 +825,7 @@ function mount(root, api) {
 	if (!document.querySelector('link[data-nx-dashboard]')) {
 		var css = document.createElement('link');
 		css.rel = 'stylesheet';
-		css.href = (typeof L !== 'undefined' ? L.resource() : '/resources') + '/maofan/dashboard.css?v=' + VERSION + '-4';
+		css.href = (typeof L !== 'undefined' ? L.resource() : '/resources') + '/maofan/dashboard.css?v=' + VERSION + '-6';
 		css.setAttribute('data-nx-dashboard', '');
 		document.head.appendChild(css);
 	}
@@ -817,7 +882,8 @@ function mount(root, api) {
 	var overlayHelpers = { icon: icon, guessIcon: guessDeviceIcon };
 	function openConnections(target) {
 		if (!connModal)
-			connModal = overlays.createConnectionsModal(root, api, overlayHelpers);
+			connModal = overlays.createConnectionsModal(root, api, overlayHelpers, function() { schedule(100); });
+		clearTimeout(timer);
 		connModal.open(target);
 	}
 
@@ -1092,8 +1158,8 @@ function mount(root, api) {
 
 		root.replaceChildren();
 
-		// Top bar: Model + optional Update Pill + Reboot
-		var modelEl = el('strong', 'mf-model', 'OpenWrt');
+		// Page heading, model and maintenance actions.
+		var modelEl = el('span', 'mf-model', 'OpenWrt');
 		var updatePill = el('button', 'mf-update-pill', '');
 		updatePill.type = 'button';
 		updatePill.style.display = 'none';
@@ -1105,7 +1171,10 @@ function mount(root, api) {
 				updateModal = createUpdateModal();
 			updateModal.open(latestUpdateInfo);
 		};
-		var topLeft = add(el('div', 'mf-top-left'), [modelEl, updatePill]);
+		var topLeft = add(el('div', 'mf-top-left'), [
+			el('h1', 'mf-page-title', '网络概览'),
+			add(el('div', 'mf-top-meta'), [modelEl, updatePill])
+		]);
 		var rebootBtn = button('重启路由器', async function() {
 			try {
 				await api.reboot();
@@ -1114,28 +1183,30 @@ function mount(root, api) {
 				if (latest)
 					updateView(latest);
 			}
-		}, 'mf-btn mf-primary mf-reboot-btn', 'reboot');
+		}, 'mf-btn mf-reboot-btn', 'reboot');
 		var top = add(el('div', 'mf-top'), [topLeft, rebootBtn]);
 
-		// Status banner
+		// WAN summary and live counters share one visual group.
 		var statusDot = el('span', 'mf-pulse-dot');
-		var statusWanText = el('strong', '', 'WAN 检测中');
-		var statusDevText = el('span', '', '0 台已发现设备');
+		var statusWanText = el('span', '', 'WAN 检测中');
+		var heroTitle = el('h2', 'mf-hero-title', '正在读取网络状态');
+		var statusDevText = el('span', '', '客户端状态待更新');
 		var statusUptimeText = el('span', '', '已运行 —');
+		var heroProto = el('span', 'mf-hero-proto', '—');
 		var statusEl = add(el('div', 'mf-status'), [
 			add(el('span', 'mf-status-item'), [statusDot, statusWanText]),
-			el('span', 'mf-status-sep', ''),
+			heroTitle,
+			add(el('span', 'mf-status-item'), [icon('clock', 'mf-status-ico'), statusUptimeText]),
 			add(el('span', 'mf-status-item'), [icon('devices', 'mf-status-ico'), statusDevText]),
-			el('span', 'mf-status-sep', ''),
-			add(el('span', 'mf-status-item'), [icon('clock', 'mf-status-ico'), statusUptimeText])
+			heroProto
 		]);
 
 		var errorEl = el('div', 'mf-notice warn', '');
 		errorEl.style.display = 'none';
+		errorEl.setAttribute('role', 'status');
 
-		// 4 KPI metric cards
-		function makeRateCard(title, iconName, colorCls, noteText) {
-			var c = el('section', 'mf-card mf-kpi');
+		function makeRateCard(title, iconName, colorCls) {
+			var c = el('div', 'mf-hero-rate');
 			var head = add(el('div', 'mf-kpi-head'), [
 				icon(iconName, 'mf-kpi-ico ' + colorCls),
 				el('span', 'mf-kpi-title', title)
@@ -1143,76 +1214,51 @@ function mount(root, api) {
 			var numEl = el('span', 'mf-kpi-num ' + colorCls, '—');
 			var unitEl = el('span', 'mf-kpi-unit', '');
 			var valWrap = add(el('div', 'mf-kpi-val'), [numEl, unitEl]);
-			var noteEl = el('div', 'mf-note', noteText);
-			add(c, [head, valWrap, noteEl]);
+			add(c, [head, valWrap]);
 			return { card: c, numEl: numEl, unitEl: unitEl };
 		}
 
-		var downCard = makeRateCard('下载速率', 'down', 'mf-down', 'WAN 实际接收速率');
-		var upCard = makeRateCard('上传速率', 'up', 'mf-up', 'WAN 实际发送速率');
+		var downCard = makeRateCard('实时下载', 'down', 'mf-down');
+		var upCard = makeRateCard('实时上传', 'up', 'mf-up');
+		var hero = add(el('section', 'mf-hero'), [
+			statusEl,
+			add(el('div', 'mf-hero-metrics'), [downCard.card, upCard.card]),
+			add(el('div', 'mf-hero-signal'), [icon('wifi')])
+		]);
 
-		// Connections KPI card (clickable to open live connections monitor)
-		var connCard = el('section', 'mf-card mf-kpi mf-kpi-clickable');
-		connCard.setAttribute('role', 'button');
-		connCard.setAttribute('tabindex', '0');
+		var connNumEl = el('strong', 'mf-connections-count', '—');
+		var connCard = add(el('button', 'mf-btn mf-connections-trigger'), [
+			icon('link', 'mf-btn-ico'),
+			el('span', '', '实时连接'),
+			connNumEl
+		]);
+		connCard.type = 'button';
 		connCard.setAttribute('aria-haspopup', 'dialog');
-		connCard.title = '点击查看实时连接明细';
-		var connHead = add(el('div', 'mf-kpi-head'), [
-			icon('link', 'mf-kpi-ico'),
-			el('span', 'mf-kpi-title', '连接数'),
-			el('span', 'mf-kpi-link', '查看明细 ›')
-		]);
-		var connNumEl = el('span', 'mf-kpi-num', '—');
-		var connMaxEl = el('span', 'mf-kpi-max', '');
-		var connValWrap = add(el('div', 'mf-kpi-val'), [connNumEl, connMaxEl]);
-		var connFill = el('div', 'mf-bar-fill mf-bar-down');
-		var connPctEl = el('span', 'mf-bar-pct', '0%');
-		var connBarWrap = add(el('div', 'mf-bar-row'), [
-			add(el('div', 'mf-bar-track'), [connFill]),
-			connPctEl
-		]);
-		add(connCard, [connHead, connValWrap, connBarWrap]);
 		connCard.onclick = function() { openConnections(''); };
-		connCard.onkeydown = function(ev) {
-			if (ev.key === 'Enter' || ev.key === ' ') {
-				ev.preventDefault();
-				openConnections('');
-			}
-		};
 
-		// NAT KPI card with capsule badge + compact refresh button
-		var natCard = el('section', 'mf-card mf-kpi');
-		var natBtn = button('刷新', triggerNat, 'mf-btn mf-btn-xs', 'refresh');
+		// NAT result is grouped with WAN addresses and gateway.
+		var natCard = el('div', 'mf-internet-nat');
+		var natBtn = button('重新检测', triggerNat, 'mf-btn mf-btn-xs', 'refresh');
 		natBtn.title = '重新检测 NAT 类型';
-		var natHead = add(el('div', 'mf-kpi-head'), [
-			icon('nat', 'mf-kpi-ico'),
-			el('span', 'mf-kpi-title', 'NAT 类型'),
-			natBtn
-		]);
+		var natTitle = el('span', 'mf-row-label', 'NAT 类型');
 		var natBadge = el('span', 'mf-badge muted', '尚未检测');
-		var natValWrap = add(el('div', 'mf-kpi-val mf-kpi-badge-wrap'), [natBadge]);
 		var natNote = el('span', 'mf-note', 'stun6.gou.fan');
-		var natExtLink = el('a', 'mf-kpi-ext-link', '测 NAT ↗');
+		var natExtLink = el('a', 'mf-btn mf-btn-xs', '在线检测');
 		natExtLink.href = 'https://mao.fan/mynat';
 		natExtLink.target = '_blank';
 		natExtLink.rel = 'noreferrer';
 		natExtLink.title = '在线检测 NAT 类型';
-		var natFoot = add(el('div', 'mf-nat-foot'), [natNote, natExtLink]);
-		add(natCard, [natHead, natValWrap, natFoot]);
-
-		var metrics = add(el('div', 'mf-metrics'), [
-			downCard.card,
-			upCard.card,
-			connCard,
-			natCard
+		add(natCard, [
+			add(el('div', 'mf-internet-nat-state'), [natTitle, natBadge, natNote]),
+			add(el('div', 'mf-internet-nat-actions'), [natExtLink, natBtn])
 		]);
 
-		// Full-width Hardware Ports Strip Card (Ethernet + USB)
-		var portsCard = el('section', 'mf-card mf-ports-bar-card');
+		// Ethernet and USB are shown together with wireless interfaces.
+		var portsCard = el('div', 'mf-ports-bar-card');
+		portsCard.style.display = 'none';
 		var portsActivePill = el('span', 'mf-pill-muted', '');
 		var portsHeadLeft = add(el('div', 'mf-card-title-left'), [
-			icon('wired', 'mf-card-ico'),
-			el('h3', '', '物理接口'),
+			el('h4', 'mf-interface-subtitle', '物理接口'),
 			portsActivePill
 		]);
 		var portsLegend = add(el('span', 'mf-ports-legend'), [
@@ -1227,12 +1273,11 @@ function mount(root, api) {
 		add(portsCard, [portsCardHead, hwPortsRow]);
 
 		// Traffic chart card (5m / 15m real-time rate + Today 24h / 7-day whole-home totals)
-		var trafficCard = el('section', 'mf-card mf-equal-card');
+		var trafficCard = el('section', 'mf-card mf-equal-card mf-traffic-card');
 		var trafficSubEl = el('span', 'mf-title-sub', '');
 		trafficSubEl.style.display = 'none';
 		var trafficHeadLeft = add(el('div', 'mf-card-title-left'), [
-			icon('chart', 'mf-card-ico mf-down'),
-			el('h3', '', '实时流量'),
+			el('h3', '', 'WAN 流量'),
 			trafficSubEl
 		]);
 		var trafficViewBtns = {};
@@ -1301,8 +1346,9 @@ function mount(root, api) {
 		]);
 
 		add(internetCard, [
-			cardHeader('globe', '上网信息', '', internetHeadExtra),
-			internetRows
+			cardHeader(null, '上网信息', '', internetHeadExtra),
+			internetRows,
+			natCard
 		]);
 
 		// Clients card (Online / Offline tabs + Month / Today traffic period switch)
@@ -1337,18 +1383,20 @@ function mount(root, api) {
 			add(el('div', 'mf-seg mf-seg-xs'), [periodBtnToday, periodBtnMonth])
 		]);
 		var devHeaderLeft = add(el('div', 'mf-card-title-left'), [
-			icon('devices', 'mf-card-ico'),
-			el('h3', '', '客户端'),
-			add(el('div', 'mf-seg mf-seg-xs mf-client-tabs'), [tabOnlineBtn, tabOfflineBtn])
+			el('h3', '', '客户端')
 		]);
-		var devHead = add(el('div', 'mf-card-head'), [devHeaderLeft, devHeadRight]);
+		var devHead = add(el('div', 'mf-card-head'), [devHeaderLeft, connCard]);
+		var devTools = add(el('div', 'mf-dev-tools'), [
+			add(el('div', 'mf-seg mf-seg-xs mf-client-tabs'), [tabOnlineBtn, tabOfflineBtn]),
+			devHeadRight
+		]);
 
 		var tableWrap = el('div', 'mf-table-wrap');
 		var table = el('table', 'mf-table');
 		var headRow = el('tr');
-		var colAccessTh = el('th', '', '接入方式');
-		var colDownTh = el('th', '', '下载');
-		var colUpTh = el('th', '', '上传');
+		var colAccessTh = el('th', 'mf-device-access', '接入方式');
+		var colDownTh = el('th', 'mf-device-rate', '下载');
+		var colUpTh = el('th', 'mf-device-rate', '上传');
 		var colLastSeenTh = el('th', '', '最后在线');
 		colLastSeenTh.style.display = 'none';
 		var totalColTh = el('th', 'is-right', '今日流量');
@@ -1368,12 +1416,13 @@ function mount(root, api) {
 			if (latest)
 				updateView(latest);
 		};
+		var accountingNote = el('span', '', '');
 		var nlbwNoticeEl = add(el('div', 'mf-notice warn'), [
 			icon('alert', 'mf-notice-svg'),
-			el('span', '', '暂未检测到 nlbwmon 或内核 conntrack 流量计数，单设备流量暂不可用。')
+			accountingNote
 		]);
 		nlbwNoticeEl.style.display = 'none';
-		add(devicesCard, [devHead, tableWrap, emptyClientsEl, toggleMoreBtn, nlbwNoticeEl]);
+		add(devicesCard, [devHead, devTools, tableWrap, emptyClientsEl, toggleMoreBtn, nlbwNoticeEl]);
 
 		// Router hardware status card (strict 4-column alignment for bar metrics)
 		var hwCard = el('section', 'mf-card mf-hw-card');
@@ -1423,20 +1472,20 @@ function mount(root, api) {
 		var featuresWrap = el('div', 'mf-features-row');
 
 		add(hwCard, [
-			cardHeader('router', '路由器状态', ''),
-			hwCpuRow,
-			hwMemRow,
-			hwStorageRow,
-			hwTempBlock,
+			cardHeader(null, '路由器状态', ''),
+			add(el('div', 'mf-hw-overview'), [hwCpuRow, hwMemRow, hwStorageRow, hwTempBlock]),
 			featuresWrap
 		]);
 
-		// Wireless Summary Card (auto falls back to Quick Links on wired/x86 routers)
+		// Ports and wireless overview; keep the quick links visible on every model.
 		var urls = api.urls || {};
-		var wifiCard = el('section', 'mf-card mf-wifi-card');
-		var wifiManageLink = el('a', 'mf-card-link', '管理 ›');
+		var wifiCard = el('div', 'mf-wifi-card');
+		wifiCard.style.display = 'none';
+		var wifiManageLink = el('a', 'mf-card-link', '管理无线网络 ›');
 		wifiManageLink.href = urls.wireless || '/cgi-bin/luci/admin/network/wireless';
-		var wifiCardHead = cardHeader('wifi', '无线网络', 'mf-down', wifiManageLink);
+		var wifiCardHead = add(el('div', 'mf-interface-wifi-head'), [
+			el('h4', 'mf-interface-subtitle', '无线网络'), wifiManageLink
+		]);
 		var wifiListEl = el('div', 'mf-wifi-list');
 		add(wifiCard, [wifiCardHead, wifiListEl]);
 
@@ -1449,32 +1498,25 @@ function mount(root, api) {
 		]);
 		quickGrid.children[0].href = urls.network || '/cgi-bin/luci/admin/network/network';
 		quickGrid.children[1].href = urls.firewall || '/cgi-bin/luci/admin/network/firewall';
-		quickGrid.children[2].href = urls.syslog || '/cgi-bin/luci/admin/status/syslog';
+		quickGrid.children[2].href = urls.syslog || '/cgi-bin/luci/admin/status/logs/syslog';
 		quickGrid.children[3].href = urls.software || '/cgi-bin/luci/admin/system/opkg';
-		add(quickCard, [cardHeader('devices', '常用入口', ''), quickGrid]);
-		quickCard.style.display = 'none';
-
-		var rightBottomCol = add(el('div', 'mf-col-right-bottom'), [
-			hwCard,
-			wifiCard,
-			quickCard
+		add(quickCard, [cardHeader(null, '常用入口', ''), quickGrid]);
+		var interfacesEmpty = el('p', 'mf-note mf-interface-empty', '正在读取接口状态…');
+		var interfaceCard = add(el('section', 'mf-card mf-interface-card'), [
+			cardHeader(null, '接口与无线', ''), portsCard, wifiCard, interfacesEmpty
+		]);
+		var dashboardGrid = add(el('div', 'mf-dashboard-grid'), [
+			trafficCard, devicesCard, internetCard, interfaceCard, hwCard, quickCard
 		]);
 
-		var rowMid = add(el('div', 'mf-row-mid'), [
-			trafficCard,
-			internetCard
-		]);
-		var rowBottom = add(el('div', 'mf-row-bottom is-aligned'), [
-			devicesCard,
-			rightBottomCol
-		]);
-
-		add(root, [top, statusEl, errorEl, metrics, rowMid, rowBottom, portsCard]);
+		add(root, [top, errorEl, hero, dashboardGrid]);
 
 		ui = {
 			modelEl: modelEl,
 			updatePill: updatePill,
-			statusEl: statusEl,
+			hero: hero,
+			heroTitle: heroTitle,
+			heroProto: heroProto,
 			statusDot: statusDot,
 			statusWanText: statusWanText,
 			statusDevText: statusDevText,
@@ -1485,14 +1527,12 @@ function mount(root, api) {
 			upNum: upCard.numEl,
 			upUnit: upCard.unitEl,
 			connNum: connNumEl,
-			connMax: connMaxEl,
-			connFill: connFill,
-			connPct: connPctEl,
+			connTrigger: connCard,
 			natBadge: natBadge,
 			natNote: natNote,
 			natBtn: natBtn,
-			natCard: natCard,
 			portsCard: portsCard,
+			interfacesEmpty: interfacesEmpty,
 			portsActivePill: portsActivePill,
 			hwPortsRow: hwPortsRow,
 			ethStripEl: ethStripEl,
@@ -1519,11 +1559,12 @@ function mount(root, api) {
 			colUpTh: colUpTh,
 			colLastSeenTh: colLastSeenTh,
 			totalColTh: totalColTh,
+			clientsTable: table,
 			tableBody: tableBody,
 			emptyClientsEl: emptyClientsEl,
 			toggleMoreBtn: toggleMoreBtn,
 			nlbwNoticeEl: nlbwNoticeEl,
-			rowBottom: rowBottom,
+			accountingNote: accountingNote,
 			cpuPctEl: cpuPctEl,
 			cpuSegs: cpuSegs,
 			cpuSpecEl: cpuSpecEl,
@@ -1536,8 +1577,7 @@ function mount(root, api) {
 			tempGrid: tempGrid,
 			featuresWrap: featuresWrap,
 			wifiCard: wifiCard,
-			wifiListEl: wifiListEl,
-			quickCard: quickCard
+			wifiListEl: wifiListEl
 		};
 		return ui;
 	}
@@ -1547,6 +1587,7 @@ function mount(root, api) {
 			return;
 		Object.keys(ui.trafficViewBtns).forEach(function(k) {
 			ui.trafficViewBtns[k].classList.toggle('is-active', trafficView === k);
+			ui.trafficViewBtns[k].setAttribute('aria-pressed', String(trafficView === k));
 		});
 		var stats = latest && latest.traffic_stats;
 		if (trafficView === 'today' || trafficView === '7d') {
@@ -1555,8 +1596,8 @@ function mount(root, api) {
 				: ((stats && stats.daily) || []);
 			var sumAll = 0;
 			arr.forEach(function(p) { sumAll += (p[0] || 0) + (p[1] || 0); });
-			setText(ui.trafficSubEl, (trafficView === 'today' ? '今日共 ' : '7 天共 ') + core.bytes(sumAll));
-			ui.trafficSubEl.style.display = '';
+			setText(ui.trafficSubEl, '已记录 ' + core.bytes(sumAll));
+			ui.trafficSubEl.style.display = sumAll > 0 ? '' : 'none';
 			ui.chart.updateBars(trafficView, stats);
 		} else {
 			ui.trafficSubEl.style.display = 'none';
@@ -1569,26 +1610,30 @@ function mount(root, api) {
 
 		var devIcoBox = add(el('span', 'mf-dev-ico-box'), [icon(initialIconKey, 'mf-dev-ico')]);
 		var nameStrong = el('strong', 'mf-dev-name', '');
-		var ipSmall = el('small', 'mf-note', '');
+		var ipSmall = el('small', 'mf-note mf-device-ip', '');
+		var mobileAccess = el('small', 'mf-note mf-device-mobile-access', '');
 		var nameTd = el('td');
-		nameTd.appendChild(add(el('div', 'mf-dev-cell'), [
+		var deviceButton = add(el('button', 'mf-dev-cell mf-device-trigger'), [
 			devIcoBox,
-			add(el('div', 'mf-dev-meta'), [nameStrong, ipSmall])
-		]));
+			add(el('div', 'mf-dev-meta'), [nameStrong, ipSmall, mobileAccess])
+		]);
+		deviceButton.type = 'button';
+		deviceButton.setAttribute('aria-haspopup', 'dialog');
+		nameTd.appendChild(deviceButton);
 
 		var accessIcoWrap = el('span', 'mf-access-ico');
 		var accessText = el('span', '', '');
-		var accessTd = el('td');
+		var accessTd = el('td', 'mf-device-access');
 		accessTd.appendChild(add(el('div', 'mf-access-cell'), [accessIcoWrap, accessText]));
 
 		var downSpark = el('span', 'mf-spark-wrap');
 		var downText = el('span', 'mf-rate-num mf-down', '—');
-		var downTd = el('td');
+		var downTd = el('td', 'mf-device-rate');
 		downTd.appendChild(add(el('div', 'mf-rate-cell'), [downSpark, downText]));
 
 		var upSpark = el('span', 'mf-spark-wrap');
 		var upText = el('span', 'mf-rate-num mf-up', '—');
-		var upTd = el('td');
+		var upTd = el('td', 'mf-device-rate');
 		upTd.appendChild(add(el('div', 'mf-rate-cell'), [upSpark, upText]));
 
 		var lastSeenTd = el('td', 'mf-lastseen-cell', '—');
@@ -1610,6 +1655,7 @@ function mount(root, api) {
 			devIcoBox: devIcoBox,
 			nameStrong: nameStrong,
 			ipSmall: ipSmall,
+			mobileAccess: mobileAccess,
 			accessType: null,
 			accessIcoWrap: accessIcoWrap,
 			accessText: accessText,
@@ -1631,6 +1677,7 @@ function mount(root, api) {
 		var activeMacs = new Set();
 		var desiredNodes = [];
 
+		ui.clientsTable.classList.toggle('is-offline', isOfflineTab);
 		setText(ui.colAccessTh, isOfflineTab ? '上次接入' : '接入方式');
 		ui.colDownTh.style.display = isOfflineTab ? 'none' : '';
 		ui.colUpTh.style.display = isOfflineTab ? 'none' : '';
@@ -1664,8 +1711,10 @@ function mount(root, api) {
 				entry.accessType = accessKind;
 				entry.accessIcoWrap.replaceChildren(icon(accessKind, 'mf-acc-svg'));
 			}
-			var accessLabel = isWifi ? (rawAccess.replace(/^Wi-Fi\s*·?\s*/i, '') || 'Wi-Fi') : (isHist ? '历史记录' : '有线');
+			var accessLabel = isWifi ? rawAccess.replace(/^Wi-Fi\s*·\s*/i, 'Wi-Fi ')
+				: (isHist ? '历史记录' : (rawAccess ? '有线' : '未知'));
 			setText(entry.accessText, accessLabel);
+			setText(entry.mobileAccess, accessLabel);
 			entry.accessText.parentNode.title = d.client.signal != null
 				? (rawAccess + ' · 信号 ' + d.client.signal + ' dBm')
 				: rawAccess;
@@ -1689,7 +1738,7 @@ function mount(root, api) {
 			}
 
 			var showT = trafficPeriodMode === 'today' ? d.todayT : d.t;
-			setText(entry.totalTd, showT ? core.bytes(showT.rx + showT.tx) : '0 KB');
+			setText(entry.totalTd, showT ? core.bytes(showT.rx + showT.tx) : '—');
 
 			desiredNodes.push(entry.tr);
 		});
@@ -1726,9 +1775,6 @@ function mount(root, api) {
 		} else {
 			ui.toggleMoreBtn.style.display = 'none';
 		}
-
-		if (ui.rowBottom)
-			ui.rowBottom.classList.toggle('is-aligned', !showAllDevices);
 
 		if (deviceDrawer)
 			deviceDrawer.sync(allDeviceList);
@@ -1819,13 +1865,11 @@ function mount(root, api) {
 			return;
 		radiosSignature = signature;
 		var list = radios || [];
-		if (!list.length) {
-			ui.wifiCard.style.display = 'none';
-			ui.quickCard.style.display = '';
+		ui.wifiCard.style.display = list.length ? '' : 'none';
+		ui.interfacesEmpty.style.display = list.length || ui.portsCard.style.display !== 'none' ? 'none' : '';
+		setText(ui.interfacesEmpty, '暂无接口状态');
+		if (!list.length)
 			return;
-		}
-		ui.wifiCard.style.display = '';
-		ui.quickCard.style.display = 'none';
 		var rows = list.map(function(r) {
 			var is5g = r.band === '5 GHz';
 			var badge = el('span', 'mf-badge-sm ' + (is5g ? 'info' : 'ok'), is5g ? '5G' : '2.4G');
@@ -1840,7 +1884,7 @@ function mount(root, api) {
 				ssidLine,
 				el('span', 'mf-note', subParts.join(' · ') || r.band)
 			]);
-			var cnt = el('span', 'mf-wifi-cnt', (r.clients || 0) + ' 台');
+			var cnt = el('span', 'mf-wifi-cnt', Number.isFinite(r.clients) ? r.clients + ' 台' : '—');
 			return add(el('div', 'mf-wifi-row'), [badge, mid, cnt]);
 		});
 		ui.wifiListEl.replaceChildren.apply(ui.wifiListEl, rows);
@@ -1849,9 +1893,9 @@ function mount(root, api) {
 	function ingestSamples(s) {
 		var wanDev = s.wan && s.wan.device;
 		var prev = s._previous || null;
-		if (prev && (prev.wanDevice !== wanDev || s.uptime < prev.uptime)) {
+		var changed = prev && (prev.wanDevice !== wanDev || s.uptime < prev.uptime);
+		if (changed) {
 			samples = [];
-			prev = null;
 			needHistory = true;
 		}
 
@@ -1860,37 +1904,47 @@ function mount(root, api) {
 			needHistory = false;
 		}
 
-		var dt = prev ? s.uptime - prev.uptime : 0;
-		var rx = core.delta(s.counters && s.counters.rx, prev && prev.counters && prev.counters.rx, dt);
-		var tx = core.delta(s.counters && s.counters.tx, prev && prev.counters && prev.counters.tx, dt);
-
-		var pointTime = s.time;
-		if (rx == null && s.latest_rate && s.latest_rate.rx != null) {
-			rx = s.latest_rate.rx;
-			tx = s.latest_rate.tx;
-			if (s.latest_rate.time)
-				pointTime = s.latest_rate.time;
-		}
-
-		if (rx != null || !samples.length)
-			samples = core.mergeHistory(samples, [{ time: pointTime, rx: rx, tx: tx }], s.time, 900);
-
-		return { rx: rx, tx: tx };
+		var point = currentWanRates(s, prev);
+		var lastSample = samples[samples.length - 1];
+		if (!lastSample || point.time > lastSample.time || (point.time === lastSample.time &&
+			(point.rx !== lastSample.rx || point.tx !== lastSample.tx) && point.rx != null))
+			samples = core.mergeHistory(samples, [point], s.time, 900);
+		return point;
 	}
 
 	function resolveDeviceRates(s) {
-		var totals = (s.accounting && s.accounting.totals) || {};
-		var cachedRates = s.accounting && s.accounting.rates;
+		var accounting = s.accounting || {};
+		if (!accounting.available) {
+			deviceBase = null;
+			fallbackDeviceRates = {};
+			return fallbackDeviceRates;
+		}
+		var totals = accounting.totals || {};
+		var cachedRates = accounting.rates;
+		var age = Number.isFinite(accounting.updated) ? s.time - accounting.updated : NaN;
+		var maxAge = Math.max(12, Math.min(120, (accounting.interval || 30) * 2));
 
-		if (cachedRates && typeof cachedRates === 'object' && Object.keys(cachedRates).length > 0)
+		if (age >= 0 && age <= maxAge && cachedRates && Object.keys(cachedRates).length > 0)
 			return cachedRates;
 
-		if (!deviceBase || s.uptime < deviceBase.uptime) {
-			deviceBase = s;
+		var measured = Object.prototype.hasOwnProperty.call(accounting, 'totals_updated');
+		var stamp = deviceTotalsTime(accounting, s.time, s.uptime, maxAge);
+		if (stamp == null) {
+			deviceBase = null;
 			fallbackDeviceRates = {};
-		} else if (s.uptime - deviceBase.uptime >= 30) {
-			var sec = s.uptime - deviceBase.uptime;
-			var prevTotals = (deviceBase.accounting && deviceBase.accounting.totals) || {};
+			return fallbackDeviceRates;
+		}
+		var nextBase = { stamp: stamp, uptime: s.uptime, source: accounting.source, period: accounting.period,
+			measured: measured, totals: totals };
+		if (!deviceBase || s.uptime < deviceBase.uptime || stamp < deviceBase.stamp ||
+			accounting.source !== deviceBase.source || accounting.period !== deviceBase.period ||
+			measured !== deviceBase.measured) {
+			deviceBase = nextBase;
+			fallbackDeviceRates = {};
+		} else if (stamp - deviceBase.stamp >= (measured ? 1 : 30)) {
+			var sec = stamp - deviceBase.stamp;
+			var prevTotals = deviceBase.totals;
+			fallbackDeviceRates = {};
 			(s.clients || []).forEach(function(client) {
 				var t = totals[client.mac];
 				var p = prevTotals[client.mac];
@@ -1900,17 +1954,16 @@ function mount(root, api) {
 					h: []
 				};
 			});
-			deviceBase = s;
+			deviceBase = nextBase;
 		}
 		return fallbackDeviceRates;
 	}
 
 	function updateView(s) {
 		ensureSkeleton();
-		var rates = (s === latest)
-			? (samples.length ? samples[samples.length - 1] : { rx: null, tx: null })
-			: ingestSamples(s);
-
+		if (s !== latest)
+			latestRates = ingestSamples(s);
+		var rates = latestRates;
 		latest = s;
 
 		var modelName = (s.board && s.board.model) || 'OpenWrt';
@@ -1918,15 +1971,22 @@ function mount(root, api) {
 		if (s.update)
 			maybeCheckUpdate(s.update);
 
-		var wanUp = !!(s.wan && s.wan.up);
-		ui.statusEl.classList.toggle('is-down', !wanUp);
-		ui.statusDot.classList.toggle('is-down', !wanUp);
-		setText(ui.statusWanText, wanUp ? '网络正常' : 'WAN 未连接');
-		setText(ui.statusDevText, (s.clients || []).length + ' 台在线客户端');
-		setText(ui.statusUptimeText, '已运行 ' + formatUptime(s.uptime));
+		var wanUp = s.wan.up === true;
+		var wanDown = s.wan.up === false;
+		ui.hero.classList.toggle('is-down', wanDown);
+		ui.hero.classList.toggle('is-unknown', !wanUp && !wanDown);
+		ui.hero.classList.toggle('is-stale', snapshotFailed);
+		ui.statusDot.classList.toggle('is-down', wanDown);
+		ui.statusDot.classList.toggle('is-up', wanUp);
+		setText(ui.statusWanText, wanUp ? 'WAN 已连接' : (wanDown ? 'WAN 未连接' : 'WAN 状态未知'));
+		setText(ui.heroTitle, wanUp ? '外网接口已连接' : (wanDown ? '外网接口未连接' : '网络状态暂不可用'));
+		setText(ui.heroProto, wanUp ? formatWanProto(s.wan.proto) : '');
+		setText(ui.statusDevText, Array.isArray(s.clients) ? s.clients.length + ' 台在线客户端' : '客户端状态未知');
+		setText(ui.statusUptimeText, Number.isFinite(s.uptime) ? '已运行 ' + formatUptime(s.uptime) : '运行时间未知');
 
 		if (errorText) {
-			setText(ui.errorEl, errorText);
+			var freshness = snapshotFailed && latest ? '。当前显示上一次成功读取的结果。' : '';
+			setText(ui.errorEl, errorText + freshness);
 			ui.errorEl.style.display = '';
 		} else {
 			ui.errorEl.style.display = 'none';
@@ -1944,12 +2004,10 @@ function mount(root, api) {
 		// KPI: Connections with progress bar
 		var cCount = s.connections && s.connections.count;
 		var cMax = s.connections && s.connections.max;
-		setText(ui.connNum, cCount == null ? '—' : cCount.toLocaleString());
-		setText(ui.connMax, cMax ? (' / ' + cMax.toLocaleString()) : '');
-		var cPct = (cCount != null && cMax > 0) ? Math.min(100, (cCount / cMax) * 100) : 0;
-		ui.connFill.style.width = Math.max(cPct > 0 ? 2 : 0, cPct).toFixed(1) + '%';
-		ui.connFill.className = 'mf-bar-fill ' + (cPct >= 85 ? 'mf-bar-danger' : (cPct >= 65 ? 'mf-bar-warn' : 'mf-bar-down'));
-		setText(ui.connPct, cPct < 1 && cPct > 0 ? cPct.toFixed(1) + '%' : Math.round(cPct) + '%');
+		setText(ui.connNum, Number.isFinite(cCount) ? cCount.toLocaleString() : '—');
+		ui.connTrigger.disabled = !!(s.connections && s.connections.detail_available === false);
+		ui.connTrigger.title = ui.connTrigger.disabled ? '内核连接明细暂不可用'
+			: (Number.isFinite(cCount) && cMax > 0 ? '连接池 ' + cCount.toLocaleString() + ' / ' + cMax.toLocaleString() : '查看实时连接明细');
 
 		// KPI: NAT badge (unified Chinese labels, no hover tooltip)
 		var natMap = {
@@ -1960,11 +2018,16 @@ function mount(root, api) {
 			symmetric: { text: 'NAT4 · 对称形', cls: 'danger' },
 			unknown: { text: '无法完整判定', cls: 'muted' }
 		};
+		var natAge = s.nat && Number.isFinite(s.nat.time) ? s.time - s.nat.time : NaN;
+		var natCurrent = s.nat && wanUp && !!s.wan.ip && s.nat.wan_ip === s.wan.ip &&
+			s.nat.device === s.wan.device && natAge >= 0 && natAge <= 86400;
 		var natInfo;
 		if (s.nat_running)
 			natInfo = { text: '检测中…', cls: 'info' };
-		else if (s.nat && s.time - s.nat.time > 86400)
-			natInfo = { text: '检测已过期', cls: 'muted' };
+		else if (!wanUp)
+			natInfo = { text: '等待 WAN 连接', cls: 'muted' };
+		else if (s.nat && !natCurrent)
+			natInfo = { text: '请重新检测', cls: 'muted' };
 		else if (s.nat && s.nat.type === 'unknown' && (s.nat.error_code === 'helper_unavailable' ||
 			(s.nat.error && s.nat.error.indexOf('maofan-stun') >= 0)))
 			natInfo = { text: '需在线检测', cls: 'muted' };
@@ -1975,15 +2038,14 @@ function mount(root, api) {
 		ui.natBadge.className = 'mf-badge ' + natInfo.cls + (longNatBadge ? ' is-compact' : '');
 		setText(ui.natBadge, natInfo.text);
 		var natNote = 'stun6.gou.fan';
-		if (s.nat && s.nat.time) {
-			var ageMin = Math.max(0, Math.floor((s.time - s.nat.time) / 60));
+		if (natCurrent) {
+			var ageMin = Math.floor(natAge / 60);
 			var ageText = ageMin < 1 ? '刚刚' : (ageMin < 60 ? (ageMin + ' 分钟前') : (Math.floor(ageMin / 60) + ' 小时前'));
 			natNote = 'WAN 口 · ' + ageText;
 		}
 		setText(ui.natNote, natNote);
-		ui.natBtn.disabled = !!s.nat_running;
+		ui.natBtn.disabled = !!s.nat_running || !wanUp;
 		ui.natBtn.classList.toggle('is-spinning', !!s.nat_running);
-		ui.natCard.removeAttribute('title');
 
 		renderTrafficChart();
 
@@ -1995,9 +2057,9 @@ function mount(root, api) {
 		ui.wanProtoPill.classList.toggle('is-down', !wanUp);
 		ui.wanProtoPill.classList.toggle('is-warn', wanUp && !isPppoe);
 		ui.wanProtoDot.classList.toggle('is-up', wanUp);
-		setText(ui.wanProtoText, wanUp ? formatWanProto(s.wan.proto) : '未联网');
+		setText(ui.wanProtoText, wanUp ? formatWanProto(s.wan.proto) : (wanDown ? '未连接' : '未知'));
 		setText(ui.wanIpEl, s.wan.ip);
-		setText(ui.pubIpEl, s.nat && s.nat.public_ip);
+		setText(ui.pubIpEl, natCurrent ? s.nat.public_ip : '—');
 		setText(ui.gwEl, s.wan.gateway);
 		var lat = s.wan.gateway_latency_ms;
 		if (lat != null && Number.isFinite(lat)) {
@@ -2011,7 +2073,7 @@ function mount(root, api) {
 			setText(ui.gwLatPill, wanUp ? '检测中' : '—');
 			ui.gwLatPill.title = '等待首次网关延迟探测';
 		}
-		var dnsList = (s.wan.dns || []).slice(0, 2);
+		var dnsList = s.wan.dns || [];
 		var dnsKey = dnsList.join(',');
 		if (ui.dnsEl.dataset.dnsKey !== dnsKey) {
 			ui.dnsEl.dataset.dnsKey = dnsKey;
@@ -2070,15 +2132,31 @@ function mount(root, api) {
 			}
 		}
 
-		var status = core.ipStatus(s.wan, s.nat, s.time);
+		var status = core.ipStatus(s.wan, natCurrent ? s.nat : null, s.time);
 		ui.pubIpEl.title = status.text;
 
 		// Clients (Online & Offline)
 		var acc = s.accounting || {};
+		var accountingMessage = '';
+		if (!acc.available) {
+			accountingMessage = '暂未获取单设备流量统计。';
+		} else if (acc.partial) {
+			var offloadActive = s.features && s.features.offload && s.features.offload.enabled === true;
+			if (acc.source === 'conntrack')
+				accountingMessage = offloadActive
+					? '单设备用量来自内核连接跟踪，流量卸载可能使部分用量漏计。'
+					: '单设备用量来自内核连接跟踪，仅统计可见流量。';
+			else
+				accountingMessage = offloadActive
+					? '流量卸载已启用，部分连接和单设备用量可能未计入。'
+					: '单设备流量统计可能不完整。';
+		}
 		var periodLabel = acc.period || '本月';
 		setText(ui.periodBtnMonth, periodLabel);
 		ui.periodBtnMonth.classList.toggle('is-active', trafficPeriodMode === 'period');
 		ui.periodBtnToday.classList.toggle('is-active', trafficPeriodMode === 'today');
+		ui.periodBtnMonth.setAttribute('aria-pressed', String(trafficPeriodMode === 'period'));
+		ui.periodBtnToday.setAttribute('aria-pressed', String(trafficPeriodMode === 'today'));
 		setText(ui.totalColTh, (trafficPeriodMode === 'today' ? '今日' : periodLabel) + '流量');
 
 		var totals = acc.totals || {};
@@ -2088,9 +2166,9 @@ function mount(root, api) {
 		var deviceRates = resolveDeviceRates(s);
 
 		function wrapClientItem(client, isOff) {
-			var t = totals[client.mac];
-			var todayT = todayTotals[client.mac] || { rx: 0, tx: 0 };
-			var r = isOff ? {} : (deviceRates[client.mac] || {});
+			var t = acc.available ? totals[client.mac] : null;
+			var todayT = acc.available ? todayTotals[client.mac] : null;
+			var r = isOff || !acc.available ? {} : (deviceRates[client.mac] || {});
 			return {
 				client: client,
 				t: t,
@@ -2099,6 +2177,8 @@ function mount(root, api) {
 				periodLabel: periodLabel,
 				dailyDates: dailyDates,
 				dailySeries: dailyByMac[client.mac] || [],
+				accountingMessage: accountingMessage,
+				connectionDetailAvailable: !s.connections || s.connections.detail_available !== false,
 				rx: r.rx,
 				tx: r.tx,
 				history: r.h || []
@@ -2110,10 +2190,10 @@ function mount(root, api) {
 			if (diff !== 0)
 				return diff;
 			var ta = trafficPeriodMode === 'today'
-				? (a.todayT.rx + a.todayT.tx)
+				? (a.todayT ? a.todayT.rx + a.todayT.tx : 0)
 				: (a.t ? (a.t.rx + a.t.tx) : 0);
 			var tb = trafficPeriodMode === 'today'
-				? (b.todayT.rx + b.todayT.tx)
+				? (b.todayT ? b.todayT.rx + b.todayT.tx : 0)
 				: (b.t ? (b.t.rx + b.t.tx) : 0);
 			return tb - ta;
 		});
@@ -2125,13 +2205,16 @@ function mount(root, api) {
 		setText(ui.tabOfflineBtn, '离线 ' + offlineList.length);
 		ui.tabOnlineBtn.classList.toggle('is-active', clientTabMode === 'online');
 		ui.tabOfflineBtn.classList.toggle('is-active', clientTabMode === 'offline');
+		ui.tabOnlineBtn.setAttribute('aria-pressed', String(clientTabMode === 'online'));
+		ui.tabOfflineBtn.setAttribute('aria-pressed', String(clientTabMode === 'offline'));
 
 		var isOfflineTab = clientTabMode === 'offline';
 		var activeList = isOfflineTab ? offlineList : onlineList;
 		updateDevicesTable(activeList, isOfflineTab, s.time);
 		setText(ui.emptyClientsEl, isOfflineTab ? '暂无离线客户端记录' : '暂无在线客户端');
 		ui.emptyClientsEl.style.display = activeList.length ? 'none' : '';
-		ui.nlbwNoticeEl.style.display = (s.accounting && s.accounting.available) ? 'none' : '';
+		ui.nlbwNoticeEl.style.display = accountingMessage ? '' : 'none';
+		setText(ui.accountingNote, accountingMessage);
 
 		// Router hardware status
 		var prev = s._previous || null;
@@ -2167,17 +2250,17 @@ function mount(root, api) {
 		var totalBytes = (storage && storage.btotal) ? storage.btotal * storage.frsize : null;
 		var storageLow = availBytes != null && availBytes < 2 * 1048576;
 		var usedStoragePct = (totalBytes && availBytes != null)
-			? Math.min(100, Math.max(2, ((totalBytes - availBytes) / totalBytes) * 100))
+			? Math.min(100, Math.max(0, ((totalBytes - availBytes) / totalBytes) * 100))
 			: null;
 		setText(ui.storagePctEl, usedStoragePct != null ? usedStoragePct.toFixed(0) + '%' : '—');
 		ui.storageFill.style.width = usedStoragePct != null ? usedStoragePct.toFixed(1) + '%' : '0%';
 		ui.storageFill.className = 'mf-bar-fill ' + (storageLow ? 'mf-bar-danger' : (usedStoragePct >= 80 ? 'mf-bar-warn' : 'mf-bar-down'));
-		setText(ui.storageValEl, availBytes != null ? ('剩余 ' + core.bytes(availBytes) + (storageLow ? ' (偏低)' : '')) : '—');
+		setText(ui.storageValEl, totalBytes != null ? (core.bytes(totalBytes - availBytes) + ' / ' + core.bytes(totalBytes) + (storageLow ? ' · 剩余偏低' : '')) : '—');
 		ui.storageValEl.className = 'mf-note mf-hw-right' + (storageLow ? ' is-warn' : '');
 
 		// Two-segment temperature health gauges aligned with CPU/Memory/Storage label column
 		var temps = s.temperatures || { cpu: s.temperature, wifi: null, wifi_details: [] };
-		var tempNodes = [];
+		var nextTemperatureSignature = JSON.stringify(temps);
 		function makeTempGauge(label, val, tip) {
 			var lvl = val >= 75 ? 'danger' : (val >= 62 ? 'warn' : 'ok');
 			var pct = Math.max(8, Math.min(100, ((val - 20) / 70) * 100));
@@ -2193,18 +2276,22 @@ function mount(root, api) {
 			if (tip) gauge.title = tip;
 			return gauge;
 		}
-		if (temps.cpu != null)
-			tempNodes.push(makeTempGauge('CPU', temps.cpu, 'CPU 传感器温度（健康区间 < 62℃）'));
-		if (temps.wifi != null) {
-			var wTip = (temps.wifi_details || []).map(function(d) {
-				return d.band + ': ' + d.temp + '℃';
-			}).join(' · ');
-			tempNodes.push(makeTempGauge('Wi-Fi', temps.wifi, (wTip ? (wTip + ' · ') : '') + '无线射频芯片温度'));
+		if (nextTemperatureSignature !== temperatureSignature) {
+			temperatureSignature = nextTemperatureSignature;
+			var tempNodes = [];
+			if (Number.isFinite(temps.cpu))
+				tempNodes.push(makeTempGauge('CPU', temps.cpu, 'CPU 传感器温度'));
+			if (Number.isFinite(temps.wifi)) {
+				var wTip = (temps.wifi_details || []).map(function(d) {
+					return d.band + ': ' + d.temp + '℃';
+				}).join(' · ');
+				tempNodes.push(makeTempGauge('Wi-Fi', temps.wifi, (wTip ? (wTip + ' · ') : '') + '无线射频芯片温度'));
+			}
+			if (!tempNodes.length)
+				tempNodes.push(el('span', 'mf-note', '此设备未提供温度'));
+			ui.tempGrid.classList.toggle('is-single', tempNodes.length <= 1);
+			ui.tempGrid.replaceChildren.apply(ui.tempGrid, tempNodes);
 		}
-		if (!tempNodes.length)
-			tempNodes.push(el('span', 'mf-note', '此设备未提供温度'));
-		ui.tempGrid.classList.toggle('is-single', tempNodes.length <= 1);
-		ui.tempGrid.replaceChildren.apply(ui.tempGrid, tempNodes);
 
 		// 3-column Acceleration, Congestion Control & FullCone status tiles (hw=green, sw/sfe=yellow, off=dashed gray)
 		var feat = s.features || {};
@@ -2233,19 +2320,23 @@ function mount(root, api) {
 		var fc = feat.fullcone || {};
 		var fcOn = !!fc.enabled;
 
-		ui.featuresWrap.replaceChildren(
-			makeFeatTile('流量加速', offText, offCls, off.label || offText),
-			makeFeatTile('拥塞控制', ccaText, cca.enabled ? 'is-on' : 'is-off', cca.enabled ? ('已启用 ' + ccaAlgo + ' TCP 拥塞控制算法') : ('当前使用内核默认算法 ' + ccaAlgo + '，未开启 BBR')),
-			makeFeatTile('FullCone NAT', fcOn ? '已开启' : '已关闭', fcOn ? 'is-on' : 'is-off', fcOn ? '全锥形 NAT 已开启' : '全锥形 NAT 当前已关闭')
-		);
-		ui.featuresWrap.style.display = '';
+		var nextFeaturesSignature = JSON.stringify(feat);
+		if (nextFeaturesSignature !== featuresSignature) {
+			featuresSignature = nextFeaturesSignature;
+			ui.featuresWrap.replaceChildren(
+				makeFeatTile('流量加速', feat.offload ? offText : '状态未知', offCls, off.label),
+				makeFeatTile('拥塞控制', cca.algo ? ccaText : '状态未知', cca.enabled ? 'is-on' : 'is-off'),
+				makeFeatTile('FullCone NAT', feat.fullcone ? (fcOn ? '已开启' : '已关闭') : '状态未知', fcOn ? 'is-on' : 'is-off')
+			);
+			ui.featuresWrap.style.display = '';
+		}
 
 		updateRadios(s.radios);
 	}
 
 	function schedule(ms) {
 		clearTimeout(timer);
-		if (stopped || document.hidden)
+		if (stopped || document.hidden || (connModal && connModal.isOpen()))
 			return;
 		if (busy) {
 			pendingDelay = pendingDelay == null ? ms : Math.min(pendingDelay, ms);
@@ -2255,29 +2346,32 @@ function mount(root, api) {
 	}
 
 	async function tick() {
-		if (stopped || busy || document.hidden)
+		if (stopped || busy || document.hidden || (connModal && connModal.isOpen()))
 			return;
 		busy = true;
 		try {
 			var askHistory = needHistory;
 			var s = await api.snapshot(askHistory);
-			if (stopped || document.hidden)
+			if (stopped || document.hidden || (connModal && connModal.isOpen()))
 				return;
-			if (!s || !s.board || !s.wan)
+			if (!s || !s.board || !s.wan || !Number.isFinite(s.time))
 				throw Error('数据接口不可用');
 			errorText = '';
+			snapshotFailed = false;
 			s._previous = last;
 			updateView(s);
-			last = { uptime: s.uptime, counters: s.counters, cpu: s.cpu, wanDevice: s.wan.device };
+			last = { uptime: s.uptime, counters: s.counters, cpu: s.cpu, wanDevice: s.wan.device, wanUp: s.wan.up === true };
 			lastTickTime = Math.floor(Date.now() / 1000);
 			consecutiveFailures = 0;
 		} catch (e) {
-			if (stopped || document.hidden)
+			if (stopped || document.hidden || (connModal && connModal.isOpen()))
 				return;
 			errorText = '数据更新失败：' + (e.message || e);
+			snapshotFailed = true;
 			consecutiveFailures = Math.min(consecutiveFailures + 1, 5);
 			if (ui) {
-				setText(ui.errorEl, errorText);
+				ui.hero.classList.add('is-stale');
+				setText(ui.errorEl, errorText + (latest ? '。当前显示上一次成功读取的结果。' : ''));
 				ui.errorEl.style.display = '';
 			} else {
 				root.replaceChildren(el('div', 'mf-notice warn', errorText));
@@ -2291,7 +2385,8 @@ function mount(root, api) {
 		}
 	}
 
-	root.appendChild(el('p', 'mf-note', '正在读取路由器数据…'));
+	ensureSkeleton();
+	renderTrafficChart();
 	tick();
 	return cleanup;
 }

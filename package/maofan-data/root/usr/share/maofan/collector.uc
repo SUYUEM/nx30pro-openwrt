@@ -4,6 +4,7 @@ import { connect } from 'ubus';
 import { cursor } from 'uci';
 import { sample_conntrack_flow, prune_conntrack_flows } from './conntrack-accounting.uc';
 import { canon_ip } from './iputil.uc';
+import { recent_timestamp, wan_counter_delta, read_counter, read_monotonic_uptime, parse_nlbw_totals } from './telemetry.uc';
 
 const HISTORY_PATH = '/tmp/maofan-history.json';
 const HISTORY_TMP = '/tmp/maofan-history.json.new';
@@ -86,14 +87,6 @@ function read_num(path) {
 	return v == null ? null : +trim(v);
 }
 
-function read_uptime() {
-	let raw = fs.readfile('/proc/uptime');
-	if (!raw)
-		return null;
-	let parts = split(trim(raw), /\s+/);
-	return length(parts) ? +parts[0] : null;
-}
-
 function read_cpu_ticks() {
 	let raw = fs.readfile('/proc/stat');
 	if (!raw)
@@ -156,28 +149,11 @@ function read_nlbw_totals() {
 	let raw = run_command('/usr/libexec/maofan-run accounting 2>/dev/null');
 	if (!raw || !length(raw))
 		return null;
-	let usage = null;
 	try {
-		usage = json(raw);
+		return parse_nlbw_totals(json(raw));
 	} catch (e) {
 		return null;
 	}
-	if (type(usage?.columns) != 'array')
-		return null;
-	let cols = {};
-	for (let i, k in usage.columns)
-		cols[k] = +i;
-	let totals = {};
-	for (let row in usage.data ?? []) {
-		let mac = lc(row[cols.mac] ?? '');
-		if (!mac || mac == '00:00:00:00:00:00')
-			continue;
-		if (!totals[mac])
-			totals[mac] = { rx: 0, tx: 0 };
-		totals[mac].rx += +row[cols.rx_bytes] || 0;
-		totals[mac].tx += +row[cols.tx_bytes] || 0;
-	}
-	return totals;
 }
 
 function load_existing(now) {
@@ -188,7 +164,7 @@ function load_existing(now) {
 		let data = json(raw);
 		if (type(data) != 'object' || data.wan != iface)
 			return null;
-		if (now - (data.updated ?? 0) > history_seconds)
+		if (!recent_timestamp(now, data.updated, history_seconds))
 			return null;
 		return data;
 	} catch (e) {
@@ -223,11 +199,14 @@ const CT_DEVICE_INTERVAL = 12;
 let accounting_source = 'none';
 let nlbw_probe_done = false;
 let nlbw_available = false;
+let nlbw_snapshot = null;
 let last_nlbw_check_mono = -300;
 let ct_enabled_tried = false;
 const ct_flow_baselines = {};
 let ct_totals = {};
 let ct_last_poll_mono = -CT_POLL_INTERVAL;
+let ct_sample_mono = null;
+let ct_sample_time = null;
 let lan_ip_to_mac = {};
 let lan_self_ip = null;
 
@@ -584,7 +563,11 @@ function poll_conntrack_accounting(mono) {
 	conntrack.close();
 	prune_conntrack_flows(ct_flow_baselines, mono);
 	let acct_now = trim(fs.readfile('/proc/sys/net/netfilter/nf_conntrack_acct') ?? '');
-	return has_any_bytes || acct_now == '1';
+	if (!has_any_bytes && acct_now != '1')
+		return false;
+	ct_sample_mono = mono;
+	ct_sample_time = time();
+	return true;
 }
 
 function clone_ct_totals() {
@@ -650,9 +633,9 @@ let existing = load_existing(time());
 if (existing) {
 	wan_device = existing.device;
 	if (type(existing.wan_samples) == 'array') {
-		let cutoff = time() - history_seconds;
+		let restored_at = time();
 		for (let pt in existing.wan_samples) {
-			if (type(pt) == 'array' && length(pt) >= 3 && pt[0] >= cutoff)
+			if (type(pt) == 'array' && length(pt) >= 3 && recent_timestamp(restored_at, pt[0], history_seconds))
 				push(wan_samples, [pt[0], pt[1], pt[2]]);
 		}
 	}
@@ -670,7 +653,6 @@ if (existing) {
 		}
 	}
 	device_updated = existing.device_updated ?? null;
-	cpu_percent = existing.cpu_percent ?? null;
 }
 
 function write_history(now, mono) {
@@ -696,6 +678,7 @@ function write_history(now, mono) {
 		wan_latest: wan_latest,
 		wan_samples: wan_samples,
 		accounting_source: accounting_source,
+		nlbw_snapshot: nlbw_snapshot,
 		device_interval: accounting_source == 'conntrack' ? CT_DEVICE_INTERVAL : DEVICE_INTERVAL,
 		device_updated: device_updated,
 		devices: exported_devices
@@ -715,70 +698,60 @@ function sleep_interruptible(seconds) {
 
 while (running) {
 	let now = time();
-	let mono = read_uptime();
+	let mono = read_monotonic_uptime();
 
 	// 1. WAN counters & rate history
 	let wan = ubus_call('network.interface.' + iface, 'status');
 	let dev = wan.l3_device;
+	let current_wan = null;
 	if (type(dev) == 'string' && match(dev, /^[A-Za-z0-9_.:-]{1,32}$/)) {
-		if (wan_device != null && wan_device != dev) {
+		if (wan_device != null && wan_device != dev)
 			wan_samples = [];
-			wan_latest = null;
-			prev_wan = null;
-		}
 		wan_device = dev;
-		let rx = read_num('/sys/class/net/' + dev + '/statistics/rx_bytes');
-		let tx = read_num('/sys/class/net/' + dev + '/statistics/tx_bytes');
-		if (rx != null && tx != null && mono != null) {
-			if (prev_wan && prev_wan.dev == dev) {
-				let dt = mono - prev_wan.mono;
-				let max_dt = interval * 5 > 30 ? interval * 5 : 30;
-				if (dt > 0 && dt <= max_dt && rx >= prev_wan.rx && tx >= prev_wan.tx) {
-					let drx_w = rx - prev_wan.rx;
-					let dtx_w = tx - prev_wan.tx;
-					let rx_rate = int(drx_w / dt + 0.5);
-					let tx_rate = int(dtx_w / dt + 0.5);
-					wan_latest = { time: now, rx: rx_rate, tx: tx_rate };
-					push(wan_samples, [now, rx_rate, tx_rate]);
-
-					// Accumulate whole-home WAN hourly & daily totals
-					let lt_now = localtime(now);
-					let cur_day = sprintf('%04d-%02d-%02d', lt_now.year, lt_now.mon, lt_now.mday);
-					if (wan_hourly_day != cur_day) {
-						wan_hourly_day = cur_day;
-						wan_hourly = empty_hourly();
-					}
-					let hr = lt_now.hour ?? 0;
-					if (hr >= 0 && hr < 24 && (drx_w > 0 || dtx_w > 0)) {
-						wan_hourly[hr][0] += drx_w;
-						wan_hourly[hr][1] += dtx_w;
-						let wd = wan_days[cur_day] ?? [0, 0];
-						wd[0] += drx_w;
-						wd[1] += dtx_w;
-						wan_days[cur_day] = wd;
-						daily_dirty = true;
-					}
-				}
-			}
-			prev_wan = { dev, rx, tx, mono };
+		if (wan.up === true && mono != null) {
+			let rx = read_counter('/sys/class/net/' + dev + '/statistics/rx_bytes');
+			let tx = read_counter('/sys/class/net/' + dev + '/statistics/tx_bytes');
+			if (rx != null && tx != null)
+				current_wan = { dev, rx, tx, mono };
 		}
-	} else {
-		prev_wan = null;
-		wan_latest = null;
+	}
+	let delta = wan_counter_delta(prev_wan, current_wan, max(30, interval * 5));
+	prev_wan = current_wan;
+	wan_latest = null;
+	if (length(wan_samples) && wan_samples[length(wan_samples) - 1][0] > now)
+		wan_samples = [];
+	if (delta) {
+		let rx_rate = int(delta.rx / delta.elapsed + 0.5);
+		let tx_rate = int(delta.tx / delta.elapsed + 0.5);
+		wan_latest = { time: now, rx: rx_rate, tx: tx_rate };
+		push(wan_samples, [now, rx_rate, tx_rate]);
+
+		// Accumulate whole-home WAN hourly & daily totals.
+		let lt_now = localtime(now);
+		let cur_day = sprintf('%04d-%02d-%02d', lt_now.year, lt_now.mon, lt_now.mday);
+		if (wan_hourly_day != cur_day) {
+			wan_hourly_day = cur_day;
+			wan_hourly = empty_hourly();
+		}
+		let hr = lt_now.hour ?? 0;
+		if (hr >= 0 && hr < 24 && (delta.rx > 0 || delta.tx > 0)) {
+			wan_hourly[hr][0] += delta.rx;
+			wan_hourly[hr][1] += delta.tx;
+			let wd = wan_days[cur_day] ?? [0, 0];
+			wd[0] += delta.rx;
+			wd[1] += delta.tx;
+			wan_days[cur_day] = wd;
+			daily_dirty = true;
+		}
 	}
 
-	let cutoff = now - history_seconds;
-	while (length(wan_samples) > max_samples || (length(wan_samples) > 0 && wan_samples[0][0] < cutoff))
+	while (length(wan_samples) > max_samples || (length(wan_samples) > 0 && !recent_timestamp(now, wan_samples[0][0], history_seconds)))
 		shift(wan_samples);
 
 	// 2. CPU utilization
 	let ticks = read_cpu_ticks();
-	if (ticks) {
-		let pct = calc_cpu(ticks, prev_cpu);
-		if (pct != null)
-			cpu_percent = pct;
-		prev_cpu = ticks;
-	}
+	cpu_percent = calc_cpu(ticks, prev_cpu);
+	prev_cpu = ticks;
 
 	// 3. Per-device accounting rate, known-client roster & daily stats
 	// Probe nlbwmon availability once on start (and re-check every 5 min if absent).
@@ -792,9 +765,11 @@ while (running) {
 				prev_totals_mono = mono;
 			}
 			nlbw_available = true;
+			nlbw_snapshot = { time: time(), uptime: mono, totals: probe };
 			accounting_source = 'nlbwmon';
 		} else {
 			nlbw_available = false;
+			nlbw_snapshot = null;
 			if (!length(keys(lan_ip_to_mac)))
 				poll_known_clients(now);
 			if (poll_conntrack_accounting(mono)) {
@@ -820,25 +795,42 @@ while (running) {
 		last_device_poll_mono = mono;
 		let roster_changed = poll_known_clients(now);
 		let totals = null;
+		let totals_mono = mono;
+		let totals_time = now;
 		if (nlbw_available) {
-			totals = read_nlbw_totals();
+			totals = nlbw_snapshot?.uptime == mono ? nlbw_snapshot.totals : read_nlbw_totals();
 			if (totals == null) {
 				nlbw_available = false;
+				nlbw_snapshot = null;
+				accounting_source = 'none';
 				prev_totals = null;
 				prev_totals_mono = null;
-			if (poll_conntrack_accounting(mono)) {
+				if (poll_conntrack_accounting(mono)) {
 					accounting_source = 'conntrack';
+					ct_last_poll_mono = mono;
 					totals = clone_ct_totals();
+					totals_mono = ct_sample_mono;
+					totals_time = ct_sample_time;
 				}
+			} else {
+				nlbw_snapshot = { time: time(), uptime: mono, totals };
+				totals_time = nlbw_snapshot.time;
 			}
-		} else if (accounting_source == 'conntrack') {
+		} else if (accounting_source == 'conntrack' && ct_sample_mono != null && ct_sample_mono != prev_totals_mono) {
 			totals = clone_ct_totals();
+			totals_mono = ct_sample_mono;
+			totals_time = ct_sample_time;
 		}
 		let today_k = date_key(now);
 		let need_daily_write = roster_changed || daily_dirty;
 		if (totals != null) {
+			device_updated = null;
+			for (let entry in values(devices)) {
+				entry.rx = null;
+				entry.tx = null;
+			}
 			if (prev_totals != null && prev_totals_mono != null) {
-				let dt_dev = mono - prev_totals_mono;
+				let dt_dev = totals_mono - prev_totals_mono;
 				let min_dt = (accounting_source == 'conntrack') ? 8 : 20;
 				if (!daily_days[today_k])
 					daily_days[today_k] = {};
@@ -863,7 +855,7 @@ while (running) {
 						let entry = devices[mac] ?? { rx: null, tx: null, history: [], seen: now };
 						entry.rx = rx_rate;
 						entry.tx = tx_rate;
-						entry.seen = now;
+						entry.seen = totals_time;
 						push(entry.history, [rx_rate, tx_rate]);
 						while (length(entry.history) > DEVICE_HISTORY_POINTS)
 							shift(entry.history);
@@ -877,7 +869,7 @@ while (running) {
 							day_changed = true;
 						}
 					}
-					device_updated = now;
+					device_updated = totals_time;
 					if (day_changed) {
 						daily_dirty = true;
 						need_daily_write = true;
@@ -885,7 +877,7 @@ while (running) {
 				}
 			}
 			prev_totals = totals;
-			prev_totals_mono = mono;
+			prev_totals_mono = totals_mono;
 
 			// Prune stale device entries
 			for (let mac, entry in devices) {

@@ -2,6 +2,9 @@
 import * as fs from 'fs';
 import { connect } from 'ubus';
 import { cursor } from 'uci';
+import { canon_ip } from './iputil.uc';
+import { history_interval, history_is_current, read_client_connections, read_counter,
+	read_monotonic_uptime, recent_timestamp, parse_nlbw_totals } from './telemetry.uc';
 
 const HISTORY_PATH = '/tmp/maofan-history.json';
 const bus = connect();
@@ -76,10 +79,10 @@ let dev = wan.l3_device;
 let lan = call('network.interface.lan', 'status');
 
 let counters = null;
-if (type(dev) == 'string' && match(dev, /^[A-Za-z0-9_.:-]{1,32}$/)) {
+if (wan.up === true && type(dev) == 'string' && match(dev, /^[A-Za-z0-9_.:-]{1,32}$/)) {
 	counters = {
-		rx: num('/sys/class/net/' + dev + '/statistics/rx_bytes'),
-		tx: num('/sys/class/net/' + dev + '/statistics/tx_bytes')
+		rx: read_counter('/sys/class/net/' + dev + '/statistics/rx_bytes'),
+		tx: read_counter('/sys/class/net/' + dev + '/statistics/tx_bytes')
 	};
 }
 
@@ -142,6 +145,7 @@ let daily_raw = parse(fs.readfile('/tmp/maofan-daily.json')) ?? parse(fs.readfil
 let known_map = (type(daily_raw?.known_clients) == 'object') ? daily_raw.known_clients : {};
 
 let neigh_clients = {};
+let tracked_connections = {};
 for (let line in split(command('ip neigh show 2>/dev/null'), '\n')) {
 	let m = match(line, /^([0-9a-fA-F:.]+) dev ([A-Za-z0-9_.:-]+).*lladdr ([0-9a-fA-F:]{17}).* (REACHABLE|STALE|DELAY|PROBE|PERMANENT)/);
 	if (!m || m[2] != lan.l3_device)
@@ -152,6 +156,9 @@ for (let line in split(command('ip neigh show 2>/dev/null'), '\n')) {
 	let rank = STATE_RANK[state] ?? 0;
 	let is_active = (state == 'REACHABLE' || state == 'DELAY' || state == 'PROBE' || state == 'PERMANENT');
 	let is_router = index(line, ' router ') >= 0;
+	// A link-local IPv6 address may be reused across interfaces in a zone-less conntrack table.
+	if (!is_link_local6(addr))
+		tracked_connections[canon_ip(addr)] = mac;
 
 	let entry = neigh_clients[mac];
 	if (!entry) {
@@ -409,19 +416,13 @@ function collect_features() {
 }
 let features = collect_features();
 
-// Fast per-IP active connection counter from /proc/net/nf_conntrack
-let conn_by_ip = {};
-let raw_ct = fs.readfile('/proc/net/nf_conntrack');
-if (raw_ct) {
-	for (let line in split(raw_ct, '\n')) {
-		let m = match(line, /\bsrc=([0-9a-fA-F:.]+)\s+dst=([0-9a-fA-F:.]+)/);
-		if (!m)
-			continue;
-		conn_by_ip[m[1]] = (conn_by_ip[m[1]] ?? 0) + 1;
-		if (m[2] != m[1])
-			conn_by_ip[m[2]] = (conn_by_ip[m[2]] ?? 0) + 1;
-	}
+function client_address(client, mac) {
+	let hinted = names[mac]?.ipaddrs;
+	return client?.ip || (type(hinted) == 'array' ? hinted[0] : null) ||
+		dhcp_leases_map[mac]?.ipaddr || static_hosts[mac]?.ip || client?.ipv6 || null;
 }
+
+let observed_connections = read_client_connections(tracked_connections);
 
 // Build verified online clients list:
 // 1) All currently associated Wi-Fi stations (iwinfo assoclist) are guaranteed online
@@ -447,31 +448,22 @@ for (let mac, n in neigh_clients) {
 		continue;
 	let known_acc = known_map[mac]?.access ?? '';
 	let was_wifi = index(known_acc, 'Wi-Fi') >= 0;
-	let active_conns = (n.ip ? (conn_by_ip[n.ip] ?? 0) : 0);
-	if (n._v4_active || n._v6_active || (n._v4_stale && (!was_wifi || active_conns > 0))) {
+	let active_ipv4 = n.ip && observed_connections?.active_ipv4?.[canon_ip(n.ip)];
+	if (n._v4_active || n._v6_active || (n._v4_stale && (!was_wifi || active_ipv4))) {
 		online_map[mac] = n;
 	}
 }
 
 let client_list = [];
 for (let mac, client in online_map) {
-	// Fall back to luci-rpc host hints / DHCP leases for IPv4 if neighbor table only had IPv6
-	let ip = client.ip;
-	if (!ip && type(names[mac]?.ipaddrs) == 'array' && length(names[mac].ipaddrs))
-		ip = names[mac].ipaddrs[0];
-	if (!ip && dhcp_leases_map[mac]?.ipaddr)
-		ip = dhcp_leases_map[mac].ipaddr;
-	if (!ip && static_hosts[mac]?.ip)
-		ip = static_hosts[mac].ip;
-	if (!ip && client.ipv6)
-		ip = client.ipv6;
+	let ip = client_address(client, mac);
 
 	let cust = custom_devices[mac];
 	let orig_name = names[mac]?.name ?? dhcp_leases_map[mac]?.hostname ?? static_hosts[mac]?.name ?? mac;
 	let display_name = cust?.name ?? orig_name;
 	let w = wireless[mac] ?? null;
 	let lease = dhcp_leases_map[mac] ?? null;
-	let ccount = (ip ? (conn_by_ip[ip] ?? 0) : 0);
+	let ccount = observed_connections?.devices?.[mac] ?? null;
 
 	push(client_list, {
 		mac: client.mac,
@@ -495,22 +487,29 @@ for (let mac, client in online_map) {
 	});
 }
 
-let usage = parse(command('/usr/libexec/maofan-run accounting 2>/dev/null'));
-let totals = {};
-if (type(usage?.columns) == 'array') {
-	let cols = {};
-	for (let i, k in usage.columns)
-		cols[k] = +i;
-	for (let row in usage.data ?? []) {
-		let mac = lc(row[cols.mac] ?? '');
-		if (!mac || mac == '00:00:00:00:00:00')
-			continue;
-		if (!totals[mac])
-			totals[mac] = { rx: 0, tx: 0 };
-		totals[mac].rx += +row[cols.rx_bytes] || 0;
-		totals[mac].tx += +row[cols.tx_bytes] || 0;
-	}
+// Use the collector's measured nlbw totals before spawning another accounting request.
+let cache = parse(fs.readfile(HISTORY_PATH));
+let cache_now = time();
+let cache_uptime = read_monotonic_uptime();
+let cache_valid = history_is_current(cache, iface, dev, cache_now, cache_uptime);
+let live_age = max(6, history_interval(cache) * 3);
+let current_cache = cache_valid && recent_timestamp(cache_now, cache.updated, live_age) &&
+	(cache_uptime == null || cache.uptime == null || recent_timestamp(cache_uptime, cache.uptime, live_age));
+let device_interval = cache_valid ? (cache.device_interval ?? 30) : 30;
+let nlbw_sample = current_cache ? cache.nlbw_snapshot : null;
+let nlbw_totals = null;
+let totals_updated = null;
+if (type(nlbw_sample?.totals) == 'object' &&
+    recent_timestamp(cache_now, nlbw_sample.time, device_interval * 2) &&
+    (cache_uptime == null || recent_timestamp(cache_uptime, nlbw_sample.uptime, device_interval * 2))) {
+	nlbw_totals = nlbw_sample.totals;
+	totals_updated = nlbw_sample.time;
+} else if (!current_cache || cache.accounting_source != 'conntrack') {
+	nlbw_totals = parse_nlbw_totals(parse(command('/usr/libexec/maofan-run accounting 2>/dev/null')));
+	if (nlbw_totals != null)
+		totals_updated = time();
 }
+let totals = nlbw_totals ?? {};
 
 function read_str(path) {
 	let v = fs.readfile(path);
@@ -1004,22 +1003,15 @@ if (nat && (
 	nat = null;
 }
 
-// Read RAM ring-buffer cache from maofan-collector (if running & fresh)
-let cache = parse(fs.readfile(HISTORY_PATH));
-let cache_valid = false;
-if (cache && type(cache) == 'object') {
-	let max_stale = (cache.interval ?? 3) * 10;
-	if (max_stale < 30)
-		max_stale = 30;
-	if (cache.wan == iface && cache.device == dev && (now - (cache.updated ?? 0)) <= max_stale)
-		cache_valid = true;
-}
+let current_device_cache = cache_valid &&
+	recent_timestamp(cache_now, cache.device_updated, device_interval * 2);
 
 let cached_rates = null;
-if (cache_valid && type(cache.devices) == 'object') {
+if (current_device_cache && type(cache.devices) == 'object') {
 	cached_rates = {};
 	for (let mac, item in cache.devices) {
-		if (type(item) == 'object' && (item.rx != null || item.tx != null)) {
+		if (type(item) == 'object' && recent_timestamp(cache_now, item.seen, device_interval * 2) &&
+		    (item.rx != null || item.tx != null)) {
 			cached_rates[mac] = {
 				rx: item.rx,
 				tx: item.tx,
@@ -1029,7 +1021,7 @@ if (cache_valid && type(cache.devices) == 'object') {
 	}
 }
 
-let accounting_available = usage != null;
+let accounting_available = nlbw_totals != null;
 let accounting_source = accounting_available ? 'nlbwmon' : 'none';
 if (!accounting_available && (
 	(cache_valid && cache.accounting_source == 'conntrack') ||
@@ -1084,7 +1076,8 @@ let update_info = {
 };
 
 let response = {
-	time: now,
+	// The accounting query and cache read may complete after this request started.
+	time: time(),
 	uptime: info.uptime,
 	board: {
 		model: board.model,
@@ -1097,18 +1090,20 @@ let response = {
 		proto: wan.proto,
 		ip: wan['ipv4-address']?.[0]?.address,
 		gateway: wan_gateway,
-		gateway_latency_ms: (cache_valid && cache.gateway_latency_ip == wan_gateway) ? cache.gateway_latency_ms : null,
+		gateway_latency_ms: (wan.up === true && current_cache && cache.gateway_latency_ip == wan_gateway)
+			? cache.gateway_latency_ms : null,
 		dns: wan_dns,
 		ipv6: wan_ipv6_any,
 		ipv6_addr: wan_ipv6_addr,
 		ipv6_prefix: wan_ipv6_prefix
 	},
 	counters,
-	latest_rate: cache_valid ? cache.wan_latest : null,
+	latest_rate: (wan.up === true && current_cache && recent_timestamp(cache_now, cache.wan_latest?.time, live_age))
+		? cache.wan_latest : null,
 	cpu: ticks,
 	cpu_cores: cpu_cores > 0 ? cpu_cores : null,
 	cpu_freq_mhz: cpu_freq_mhz,
-	cpu_percent: cache_valid ? cache.cpu_percent : null,
+	cpu_percent: current_cache ? cache.cpu_percent : null,
 	memory: info.memory,
 	storage: info.root ? { bavail: info.root.avail, btotal: info.root.total, frsize: 1024 } : null,
 	temperature: cpu_temp,
@@ -1119,8 +1114,9 @@ let response = {
 	},
 	features,
 	connections: {
-		count: num('/proc/sys/net/netfilter/nf_conntrack_count'),
-		max: num('/proc/sys/net/netfilter/nf_conntrack_max')
+		count: read_counter('/proc/sys/net/netfilter/nf_conntrack_count'),
+		max: read_counter('/proc/sys/net/netfilter/nf_conntrack_max'),
+		detail_available: observed_connections != null
 	},
 	radios,
 	clients: client_list,
@@ -1134,9 +1130,11 @@ let response = {
 	accounting: {
 		available: accounting_available,
 		source: accounting_source,
+		partial: accounting_available && (accounting_source == 'conntrack' || features.offload?.enabled === true),
 		period: nlbw_period,
-		interval: cache_valid ? (cache.device_interval ?? 30) : 30,
-		updated: cache_valid ? cache.device_updated : null,
+		interval: device_interval,
+		updated: current_device_cache ? cache.device_updated : null,
+		totals_updated,
 		totals,
 		today: today_totals,
 		daily: {
