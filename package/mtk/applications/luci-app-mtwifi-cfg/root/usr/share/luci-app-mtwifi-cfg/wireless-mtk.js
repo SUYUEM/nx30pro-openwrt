@@ -27,11 +27,8 @@ function count_changes(section_id) {
 }
 
 function render_radio_badge(radioDev) {
-	return E('span', { 'class': 'ifacebadge' }, [
-		E('img', { 'src': L.resource('icons/wifi%s.png').format(radioDev.isUp() ? '' : '_disabled') }),
-		' ',
-		radioDev.getName()
-	]);
+	var disabled = uci.get('wireless', radioDev.getName(), 'disabled') == '1';
+	return render_wifi_badge(disabled, radioDev.isUp(), radioDev.getName());
 }
 
 function render_signal_badge(signalPercent, signalValue, noiseValue, wrap, mode) {
@@ -105,22 +102,37 @@ function render_signal_badge(signalPercent, signalValue, noiseValue, wrap, mode)
 	]);
 }
 
+function wifi_network_disabled(radioNet) {
+	return radioNet.get('disabled') == '1' ||
+		uci.get('wireless', radioNet.getWifiDeviceName(), 'disabled') == '1';
+}
+
+function render_wifi_badge(disabled, up, label) {
+	var state = disabled ? 'disabled' : up ? 'up' : 'down';
+	var status = disabled ? _('Disabled') : up ? _('Active') : _('Inactive');
+	return E('span', { 'class': 'ifacebadge nx-wifi-badge', 'data-state': state, 'title': status }, [
+		E('i', { 'class': 'nx-wifi-dot', 'aria-hidden': 'true' }),
+		label || status
+	]);
+}
+
 function render_network_badge(radioNet) {
 	var hwtype = uci.get('wireless', radioNet.getWifiDeviceName(), 'type');
+	var disabled = wifi_network_disabled(radioNet);
+	var up = radioNet.isUp();
 
-	if (hwtype == 'mtwifi')
-		return render_signal_badge(
-			radioNet.isUp() ? 100 : -1,
-			radioNet.getTXPower(), null, false, radioNet.getMode());
-	else
-		return render_signal_badge(
-			radioNet.isUp() ? radioNet.getSignalPercent() : -1,
-			radioNet.getSignal(), radioNet.getNoise(), false, radioNet.getMode());
+	if (hwtype == 'mtwifi' || disabled || !up)
+		return render_wifi_badge(disabled, up);
+
+	return render_signal_badge(radioNet.getSignalPercent(),
+		radioNet.getSignal(), radioNet.getNoise(), false, radioNet.getMode());
 }
 
 function render_radio_status(radioDev, wifiNets) {
-	var name = radioDev.getI18n().replace(/ Wireless Controller .+$/, ''),
-	    node = E('div', [ E('big', {}, E('strong', {}, name)), E('div') ]),
+	var name = radioDev.getI18n().replace(/ Wireless Controller .+$/, '');
+	if (uci.get('wireless', radioDev.getName(), 'type') == 'mtwifi')
+		name = name.replace(/\s+802\.11\S+$/, '');
+	var node = E('div', [ E('big', {}, E('strong', {}, name)), E('div') ]),
 	    channel, frequency, bitrate;
 
 	for (var i = 0; i < wifiNets.length; i++) {
@@ -129,13 +141,17 @@ function render_radio_status(radioDev, wifiNets) {
 		bitrate   = bitrate   || wifiNets[i].getBitRate();
 	}
 
-	if (radioDev.isUp())
+	if (radioDev.isUp()) {
+		var channelText = channel === 'auto' ? _('auto') : Number(channel) > 0 ? String(channel) : null;
+		if (channelText && Number(frequency) > 0)
+			channelText += ' (%s %s)'.format(frequency, _('GHz'));
 		L.itemlist(node.lastElementChild, [
-			_('Channel'), '%s (%s %s)'.format(channel || '?', frequency || '?', _('GHz')),
-			_('Bitrate'), '%s %s'.format(bitrate || '?', _('Mbit/s'))
+			_('Channel'), channelText,
+			_('Bitrate'), Number(bitrate) > 0 ? '%s %s'.format(bitrate, _('Mbit/s')) : null
 		], ' | ');
-	else
+	} else {
 		node.lastElementChild.appendChild(E('em', _('Device is not active')));
+	}
 
 	return node;
 }
@@ -144,7 +160,7 @@ function render_network_status(radioNet) {
 	var mode = radioNet.getActiveMode(),
 	    bssid = radioNet.getActiveBSSID(),
 	    channel = radioNet.getChannel(),
-	    disabled = (radioNet.get('disabled') == '1' || uci.get('wireless', radioNet.getWifiDeviceName(), 'disabled') == '1'),
+	    disabled = wifi_network_disabled(radioNet),
 	    is_assoc = (bssid && bssid != '00:00:00:00:00:00' && channel && mode != 'Unknown' && !disabled),
 	    is_mesh = (radioNet.getMode() == 'mesh'),
 	    changecount = count_changes(radioNet.getName()),
@@ -172,7 +188,7 @@ function render_modal_status(node, radioNet) {
 	    noise = radioNet.getNoise(),
 	    bssid = radioNet.getActiveBSSID(),
 	    channel = radioNet.getChannel(),
-	    disabled = (radioNet.get('disabled') == '1'),
+	    disabled = wifi_network_disabled(radioNet),
 	    is_assoc = (bssid && bssid != '00:00:00:00:00:00' && channel && mode != 'Unknown' && !disabled),
 	    hwtype = uci.get('wireless', radioNet.getWifiDeviceName(), 'type');
 
@@ -181,9 +197,7 @@ function render_modal_status(node, radioNet) {
 
 	if (hwtype == 'mtwifi') {
 		noise = null;
-		dom.content(node.firstElementChild, render_signal_badge(
-			disabled ? -1 : 100,
-			radioNet.getTXPower(), noise, true, radioNet.getMode()));
+		dom.content(node.firstElementChild, render_wifi_badge(disabled, radioNet.isUp()));
 	} else {
 		dom.content(node.firstElementChild, render_signal_badge(
 			disabled ? -1 : radioNet.getSignalPercent(),
@@ -919,8 +933,7 @@ return view.extend({
 				];
 			}
 			else {
-				var isDisabled = (inst.get('disabled') == '1' ||
-					uci.get('wireless', inst.getWifiDeviceName(), 'disabled') == '1');
+				var isDisabled = wifi_network_disabled(inst);
 
 				btns = [
 					E('button', {
@@ -958,8 +971,7 @@ return view.extend({
 				ss.tab('general', _('General Setup'));
 				ss.tab('advanced', _('Advanced Settings'));
 
-				var isDisabled = (radioNet.get('disabled') == '1' ||
-					uci.get('wireless', radioNet.getWifiDeviceName(), 'disabled') == 1);
+				var isDisabled = wifi_network_disabled(radioNet);
 
 				o = ss.taboption('general', form.DummyValue, '_wifistat_modal', _('Status'));
 				o.cfgvalue = L.bind(function(radioNet) {
@@ -2507,7 +2519,7 @@ return view.extend({
 
 			cbi_update_table(table, [], E('em', { 'class': 'spinning' }, _('Collecting data...')))
 
-			return E([ nodes, E('h3', _('Associated Stations')), table ]);
+			return E([ nodes, E('div', { 'class': 'cbi-section' }, [ E('h3', _('Associated Stations')), table ]) ]);
 		}, this, m));
 	},
 

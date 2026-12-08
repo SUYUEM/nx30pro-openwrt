@@ -54,3 +54,23 @@ test('the NX home log link resolves to the MTWiFi status menu', () => {
   const route = syslog.slice('/cgi-bin/luci/'.length);
   assert.equal(menu[route]?.action?.path, 'status/syslog');
 });
+
+test('wireless status distinguishes unavailable runtime from disabled settings', () => {
+  const wifiPath = resolve(__dirname, '../package/mtk/applications/luci-app-mtwifi-cfg/root/usr/share/luci-app-mtwifi-cfg/wireless-mtk.js');
+  const source = readFileSync(wifiPath, 'utf8').split('function render_radio_badge(')[1].split('function render_radio_status(')[0];
+  const text = (tag, attrs, children) => [children].flat(Infinity).filter(Boolean).join('');
+  const state = { disabled: '0', up: false };
+  const badge = new Function('E', '_', 'L', 'uci', 'function render_radio_badge(' + source +
+    'return render_network_badge;')(text, value => value, { resource: value => value }, {
+    get: (_config, _section, option) => option === 'type' ? 'mtwifi' : null
+  });
+  const radio = { getWifiDeviceName: () => 'mt7981', get: () => state.disabled,
+    isUp: () => state.up, getTXPower: () => 0, getMode: () => 'ap' };
+  assert.match(badge(radio), /inactive/i);
+  assert.doesNotMatch(badge(radio), /disabled/i);
+  state.disabled = '1';
+  assert.match(badge(radio), /disabled/i);
+  state.disabled = '0';
+  state.up = true;
+  assert.match(badge(radio), /^active$/i);
+});

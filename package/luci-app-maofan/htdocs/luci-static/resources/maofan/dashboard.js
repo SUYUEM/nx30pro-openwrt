@@ -1985,7 +1985,7 @@ function mount(root, api) {
 		setText(ui.statusUptimeText, Number.isFinite(s.uptime) ? '已运行 ' + formatUptime(s.uptime) : '运行时间未知');
 
 		if (errorText) {
-			var freshness = snapshotFailed && latest ? '。当前显示上一次成功读取的结果。' : '';
+			var freshness = snapshotFailed && latest ? '当前显示上一次成功读取的结果。' : '';
 			setText(ui.errorEl, errorText + freshness);
 			ui.errorEl.style.display = '';
 		} else {
@@ -2366,12 +2366,18 @@ function mount(root, api) {
 		} catch (e) {
 			if (stopped || document.hidden || (connModal && connModal.isOpen()))
 				return;
-			errorText = '数据更新失败：' + (e.message || e);
+			var interrupted = e && (e.name === 'AbortError' || e.message === 'XHR request aborted by browser');
+			if (interrupted && consecutiveFailures === 0) {
+				consecutiveFailures = 1;
+				schedule(200);
+				return;
+			}
+			errorText = '暂时无法读取路由器数据，正在重试。';
 			snapshotFailed = true;
 			consecutiveFailures = Math.min(consecutiveFailures + 1, 5);
 			if (ui) {
 				ui.hero.classList.add('is-stale');
-				setText(ui.errorEl, errorText + (latest ? '。当前显示上一次成功读取的结果。' : ''));
+				setText(ui.errorEl, errorText + (latest ? '当前显示上一次成功读取的结果。' : ''));
 				ui.errorEl.style.display = '';
 			} else {
 				root.replaceChildren(el('div', 'mf-notice warn', errorText));

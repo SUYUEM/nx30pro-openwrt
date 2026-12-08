@@ -1442,37 +1442,73 @@ html[data-darkmode="true"] .ifacebox .ifacebox-head[style] {
 [data-page="admin-status-overview"] #view .cbi-progressbar[title] {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr);
+	grid-template-rows: auto 6px;
+	row-gap: 5px;
 	min-width: 0;
-	min-height: 26px;
 	height: auto;
 	margin: 0;
+	border: 0;
+	border-radius: 0;
+	background: none;
+	overflow: visible;
 }
 
 [data-page="admin-status-overview"] #view .cbi-progressbar[title] > div {
-	grid-area: 1 / 1;
-	height: auto;
+	grid-area: 2 / 1;
+	height: 6px;
+	max-width: 100%;
+	z-index: 1;
 }
 
-/* Keep LuCI's live value legible across the track and its fill. */
+[data-page="admin-status-overview"] #view .cbi-progressbar[title]::after {
+	content: "";
+	grid-area: 2 / 1;
+	border-radius: 999px;
+	background: var(--mf-muted-bg);
+}
+
+/* Use the existing LuCI reading and give it its own line above the meter. */
 [data-page="admin-status-overview"] #view .cbi-progressbar[title]::before {
 	content: attr(title);
 	position: static;
 	grid-area: 1 / 1;
-	place-self: center;
-	z-index: 1;
-	max-width: calc(100% - 8px);
-	margin: 3px 0;
-	padding: 1px 6px;
-	border-radius: 999px;
-	background: var(--mf-card);
+	place-self: center end;
+	max-width: 100%;
+	margin: 0;
+	padding: 0;
+	background: none;
 	color: var(--mf-ink);
 	font-size: 11px;
 	font-weight: 600;
 	font-variant-numeric: tabular-nums;
 	line-height: 16px;
-	text-align: center;
+	text-align: end;
 	white-space: normal;
 	overflow-wrap: anywhere;
+}
+
+[data-page="admin-network-wireless"] .nx-wifi-badge {
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+	padding: 4px 9px;
+	border-color: transparent;
+	background: var(--mf-muted-bg);
+	color: var(--mf-muted);
+	font-weight: 600;
+}
+
+[data-page="admin-network-wireless"] .nx-wifi-badge[data-state="up"] {
+	background: var(--mf-ok-bg);
+	color: var(--mf-ok-fg);
+}
+
+[data-page="admin-network-wireless"] .nx-wifi-dot {
+	width: 6px;
+	height: 6px;
+	flex: none;
+	border-radius: 50%;
+	background: currentColor;
 }
 
 .cbi-dynlist > .item {

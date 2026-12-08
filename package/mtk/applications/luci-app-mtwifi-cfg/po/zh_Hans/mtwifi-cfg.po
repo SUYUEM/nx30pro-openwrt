@@ -1,6 +1,15 @@
 msgid ""
 msgstr "Content-Type: text/plain; charset=UTF-8\n"
 
+msgid "Active"
+msgstr "已运行"
+
+msgid "Inactive"
+msgstr "未运行"
+
+msgid "Disabled"
+msgstr "已禁用"
+
 msgid "Target Wake Time"
 msgstr "目标唤醒时间（TWT）"
 
