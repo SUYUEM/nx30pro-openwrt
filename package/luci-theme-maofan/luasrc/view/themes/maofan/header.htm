@@ -24,7 +24,8 @@
 		["admin-network-network"] = { "view/network/network.js", "tools/widgets.js", "network.js" },
 		["admin-network-wireless"] = { "view/network/wireless.js", "tools/widgets.js", "network.js" },
 		["admin-status-overview"] = { "view/status/index.js", "network.js", "fs.js" },
-		["admin-dashboard"] = { "view/maofan/overview.js", "maofan/dashboard.js", "maofan/core.js", "maofan/overlays.js" }
+		["admin-dashboard"] = { "view/maofan/overview.js", "maofan/dashboard.js", "maofan/core.js", "maofan/overlays.js" },
+		["admin-clients"] = { "view/maofan/overview.js", "maofan/dashboard.js", "maofan/core.js", "maofan/overlays.js" }
 	}
 	local preload = not blank_page and preload_by_page[page_id]
 	local version = preload and require("luci.version").luciversion
@@ -60,7 +61,7 @@
 		</script>
 		<link rel="stylesheet" href="<%=pcdata(media)%>/../bootstrap/cascade.css">
 		<link rel="stylesheet" href="<%=pcdata(media)%>/palette.css?v=nx5">
-		<link rel="stylesheet" href="<%=pcdata(media)%>/cascade.css?v=nx6">
+		<link rel="stylesheet" href="<%=pcdata(media)%>/cascade.css?v=nx7">
 		<link rel="icon" href="<%=pcdata(media)%>/nx-xf.ico" sizes="16x16 32x32 48x48">
 		<% if type(version) == "string" and version ~= "" then
 			for _, module in ipairs(preload) do %>
@@ -75,7 +76,7 @@
 		<script src="<%=pcdata(url('admin', 'translations', lang))%>"></script>
 		<script src="<%=pcdata(resource)%>/cbi.js"></script>
 	</head>
-	<body class="lang_<%=pcdata(lang)%> <%=pcdata(page)%>" data-page="<%=pcdata(page_id)%>" data-nx-page-url="<%=pcdata(disp.build_url(unpack(current_path)))%>">
+	<body class="lang_<%=pcdata(lang)%> <%=pcdata(page)%>" data-page="<%=pcdata(page_id)%>" data-nx-page-url="<%=pcdata(disp.build_url(unpack(current_path)))%>" data-nx-kernel="<%=pcdata(board.kernel or '')%>">
 		<% if not blank_page then %>
 	<a class="nx-skip-link" href="#maincontent"><%:Skip to content%></a>
 		<header id="nx-navigation">
@@ -117,6 +118,7 @@
 				<span aria-current="page"><%=pcdata(page ~= "" and page or brand_title)%></span>
 			</nav>
 			<div id="indicators"></div>
+			<div id="nx-page-actions"></div>
 			<% if type(account) == "string" and account ~= "" then %>
 			<span class="nx-account">
 				<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3"></circle><path d="M5 20v-1a7 7 0 0 1 14 0v1"></path></svg>

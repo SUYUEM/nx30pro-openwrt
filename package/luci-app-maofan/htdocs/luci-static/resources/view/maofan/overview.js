@@ -55,6 +55,9 @@ return view.extend({
 	render: function() {
 		var root = E('div', { 'id': 'maofan-root' });
 		dashboard.mount(root, {
+			clientsOnly: typeof document !== 'undefined' && (document.body.dataset.page === 'admin-clients' ||
+				/(?:^|\/)admin\/clients\/?$/.test(window.location.pathname)),
+			clientsUrl: (typeof L !== 'undefined' && L.url) ? L.url('admin/clients') : '/cgi-bin/luci/admin/clients',
 			snapshot: function(includeHistory) {
 				return snapshot(!!includeHistory);
 			},

@@ -57,11 +57,126 @@
 		});
 	}
 
+	var content = document.getElementById('maincontent');
+	if (content && document.body.dataset.page !== 'admin-dashboard' && document.body.dataset.page !== 'admin-clients') {
+		var flags = new WeakMap();
+		var upnpFlag = null;
+		var upnpNotice = null;
+
+		function syncFlag(input) {
+			var flag = flags.get(input);
+			if (!flag)
+				return;
+
+			var state = input.matches(':disabled') ? 'unavailable' :
+				(input.checked !== flag.initial ? 'changed' : (input.checked ? 'on' : 'off'));
+			var configured = flag.upnpOption ? '配置开启' : '已开启';
+			var text = { unavailable: '不可用', changed: '待保存', on: configured, off: '已关闭' }[state];
+			flag.wrapper.dataset.nxFlagState = state;
+			if (flag.status.textContent !== text)
+				flag.status.textContent = text;
+
+			if (input === upnpFlag && upnpNotice) {
+				upnpNotice.hidden = flag.initial && input.checked;
+				var notice = input.checked !== flag.initial ?
+					'服务开关有更改，保存并应用后生效。' :
+					'服务未启用。协议选项可单独配置，启用服务后生效。';
+				if (upnpNotice.textContent !== notice)
+					upnpNotice.textContent = notice;
+			}
+		}
+
+		function decorateSetting(row) {
+			var label = row.querySelector(':scope > label.cbi-value-title');
+			var field = row.querySelector(':scope > .cbi-value-field');
+			if (!label || !field)
+				return;
+
+			var items = Array.from(field.children).filter(function(child) {
+				return !child.matches('.cbi-value-description, input[type="hidden"]');
+			});
+			if (items.length !== 1)
+				return;
+
+			var control = items[0];
+			if (!control.matches('.cbi-checkbox, .cbi-dropdown:not(.btn), .cbi-select, select, input[type="text"], input[type="number"], input[type="password"]'))
+				return;
+
+			row.classList.add('nx-setting-row');
+			control.classList.add('nx-setting-control');
+			var input = control.querySelector(':scope > input[type="checkbox"]');
+			if (!input)
+				return;
+			if (flags.has(input)) {
+				syncFlag(input);
+				return;
+			}
+
+			row.classList.add('nx-setting-flag');
+			if (input.id && !input.hasAttribute('aria-label') && !input.hasAttribute('aria-labelledby')) {
+				label.id = label.id || input.id + '-title';
+				input.setAttribute('aria-labelledby', label.id);
+			}
+			var help = field.querySelector(':scope > .cbi-value-description');
+			if (help && input.id && !input.hasAttribute('aria-describedby')) {
+				help.id = help.id || input.id + '-help';
+				input.setAttribute('aria-describedby', help.id);
+			}
+
+			var status = document.createElement('span');
+			status.className = 'nx-flag-label';
+			status.setAttribute('aria-hidden', 'true');
+			control.insertBefore(status, input);
+			var upnp = row.id.indexOf('cbi-upnpd-config-') === 0 || !!row.closest('#cbi-upnpd');
+			if (upnp && row.dataset.name === 'enabled') {
+				if (upnpNotice)
+					upnpNotice.remove();
+				upnpFlag = input;
+				upnpNotice = document.createElement('p');
+				upnpNotice.className = 'nx-upnp-notice';
+				upnpNotice.setAttribute('role', 'status');
+				row.before(upnpNotice);
+			}
+			flags.set(input, {
+				initial: input.checked,
+				wrapper: control,
+				status: status,
+				upnpOption: upnp && row.dataset.name !== 'enabled'
+			});
+			syncFlag(input);
+		}
+
+		function decorateSettings(node) {
+			if (node.nodeType !== 1)
+				return;
+			var row = node.closest('.cbi-value');
+			if (row)
+				decorateSetting(row);
+			node.querySelectorAll('.cbi-value').forEach(decorateSetting);
+		}
+
+		content.addEventListener('change', function(event) {
+			syncFlag(event.target);
+		});
+		content.addEventListener('reset', function(event) {
+			requestAnimationFrame(function() { decorateSettings(event.target); });
+		});
+		decorateSettings(content);
+		new MutationObserver(function(records) {
+			records.forEach(function(record) {
+				if (record.type === 'attributes')
+					decorateSettings(record.target);
+				else
+					record.addedNodes.forEach(decorateSettings);
+			});
+		}).observe(content, { childList: true, subtree: true, attributes: true, attributeFilter: [ 'disabled' ] });
+	}
+
 	if (!nav)
 		return;
 
 	// Clear stale LuCI menu cache on upgrade.
-	var THEME_VER = 'nx5';
+	var THEME_VER = 'nx7';
 	try {
 		if (localStorage.getItem('maofan-menu-ver') !== THEME_VER) {
 			sessionStorage.removeItem('luci-session-store');
@@ -109,6 +224,7 @@
 
 	var icons = {
 		home: 'M5 3h4a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm10 0h4a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM5 13h4a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2zm10 0h4a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2z',
+		clients: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 20a7.5 7.5 0 0 1 15 0',
 		status: 'M3 12h4l3-7 4 14 3-7h4',
 		system: 'M4 6h5m4 0h7M4 12h10m4 0h2M4 18h2m4 0h10M9 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0m5 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0m-8 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0',
 		services: 'M12 3 3 8l9 5 9-5zM3 12l9 5 9-5M3 16l9 5 9-5',
@@ -140,6 +256,8 @@
 		var label = a.textContent.trim();
 		if (label === '退出' || /logout/.test(href))
 			return 'logout';
+		if (/\/admin\/clients(?:\/|$)/.test(href))
+			return 'clients';
 		if (/maofan|dashboard/.test(href))
 			return 'home';
 		return ['status', 'system', 'services', 'network', 'nas', 'vpn', 'store'].find(function(k) {
@@ -159,6 +277,7 @@
 		return ({
 			总览: 'home',
 			主页: 'home',
+			客户端: 'clients',
 			状态: 'status',
 			系统: 'system',
 			服务: 'services',

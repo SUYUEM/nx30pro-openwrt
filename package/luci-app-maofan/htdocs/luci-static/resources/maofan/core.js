@@ -187,6 +187,35 @@ async function copyText(text) {
 	}
 }
 
+function clientAccess(client) {
+	var access = client.access || client.wireless && client.wireless.band || '';
+	var band = access.match(/\b(2\.4|5|6)\s*GHz\b/i);
+	if (band || /Wi-Fi/i.test(access))
+		return { kind: 'wifi', label: band ? band[1] + ' GHz' : 'Wi-Fi' };
+	if (access === '有线')
+		return { kind: 'wired', label: access };
+	return { kind: 'unknown', label: access === '历史记录' ? access : '待识别' };
+}
+
+function clientPage(items, options) {
+	var query = (options.query || '').trim().toLowerCase();
+	var filtered = items.filter(function(item) {
+		var client = item.client;
+		if ((options.status === 'offline' && !item.offline) ||
+		    (options.status === 'online' && item.offline))
+			return false;
+		if (options.access && clientAccess(client).kind !== options.access)
+			return false;
+		return !query || [client.name, client.hostname, client.ip, client.ipv6, client.mac].some(function(value) {
+			return value && String(value).toLowerCase().indexOf(query) !== -1;
+		});
+	});
+	var pages = Math.max(1, Math.ceil(filtered.length / options.size));
+	var page = Math.max(1, Math.min(options.page, pages));
+	var start = (page - 1) * options.size;
+	return { items: filtered.slice(start, start + options.size), count: filtered.length, start: start, page: page, pages: pages };
+}
+
 return baseclass.extend({
 	public4: public4,
 	ipStatus: ipStatus,
@@ -197,5 +226,7 @@ return baseclass.extend({
 	rate: rate,
 	bytes: bytes,
 	compareVersion: compareVersion,
-	copyText: copyText
+	copyText: copyText,
+	clientAccess: clientAccess,
+	clientPage: clientPage
 });

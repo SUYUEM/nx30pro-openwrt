@@ -41,6 +41,29 @@ test('invalid negative counters are unavailable while zero is displayed', () => 
   assert.equal(core.bytes(0), '0 KB');
 });
 
+test('client access distinguishes confirmed Ethernet, Wi-Fi and unidentified links', () => {
+  assert.equal(core.clientAccess({ access: '有线' }).kind, 'wired');
+  assert.deepEqual(core.clientAccess({ access: 'Wi-Fi · 5 GHz' }), { kind: 'wifi', label: '5 GHz' });
+  assert.equal(core.clientAccess({ access: '有线／待识别', device: 'br-lan' }).kind, 'unknown');
+  assert.equal(core.clientAccess({ access: '历史记录' }).kind, 'unknown');
+});
+
+test('client search and filters apply to the full list before pagination', () => {
+  const items = Array.from({ length: 26 }, (_, n) => ({
+    client: { name: '设备 ' + n, ip: '192.168.1.' + (100 + n),
+      ipv6: '2001:db8::' + n, mac: '02:00:00:00:00:' + String(n).padStart(2, '0'),
+      access: n < 20 ? 'Wi-Fi · 5 GHz' : '有线' }, offline: n === 25
+  }));
+  const second = core.clientPage(items, { page: 2, size: 10, status: 'online', access: 'wifi' });
+  assert.equal(second.count, 20);
+  assert.equal(second.items.length, 10);
+  assert.equal(second.items[0], items[10]);
+  const result = core.clientPage(items, { query: '2001:DB8::25', page: 6, size: 10, status: 'offline' });
+  assert.equal(result.page, 1);
+  assert.deepEqual(result.items, [items[25]]);
+  assert.equal(core.clientPage(items, { query: '02:00:00:00:00:24', page: 1, size: 10 }).items[0], items[24]);
+});
+
 test('the NX home log link resolves to the MTWiFi status menu', () => {
   const overviewPath = resolve(__dirname, '../package/luci-app-maofan/htdocs/luci-static/resources/view/maofan/overview.js');
   const menuPath = resolve(__dirname, '../package/mtk/applications/luci-app-mtwifi-cfg/root/usr/share/luci-app-mtwifi-cfg/luci-mod-status.json');

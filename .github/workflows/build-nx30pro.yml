@@ -193,6 +193,7 @@ jobs:
         基于 ImmortalWrt 21.02 和 Linux 5.4，适用于采用 MTK U-Boot / 64 MiB UBI 布局的 H3C Magic NX30 Pro。
 
         - 集成原厂 MTWiFi、mtwifi-cfg、MTK 双 PPE 硬件 NAT 和硬件 QoS。
+        - 重构了新主题。首页优先显示路由状态、实时上下行和在线客户端，保留物理端口与硬件状态。客户端支持搜索、筛选、分页和一键复制 IP，设置页统一了开关与表单样式。
         - 集成 OpenClash 并预置 Mihomo (Meta) `linux-arm64` 内核（启用透明代理时请按需关闭或绕过 MTK HWNAT）。
         - 登录直接进入 NX 主页，查看设备流量、端口状态和实时连接明细。
         - 实时连接支持 IPv6 归属与搜索，图表支持 Mbps 和 Gbps，终端可自定义图标和接入方式标注。
